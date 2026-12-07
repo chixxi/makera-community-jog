@@ -36,6 +36,7 @@ and a liquid-light look, and runs at about 60 fps on a small ESP32-S3.
 - [Features](#features)
 - [Screens](#screens)
 - [Getting started](#getting-started)
+- [Installing a pre-built release](#installing-a-pre-built-release)
 - [Building and flashing](#building-and-flashing)
 - [Safety behaviour](#safety-behaviour)
 - [How it talks to the machine](#how-it-talks-to-the-machine)
@@ -215,7 +216,8 @@ that runs on the knob.</sub>
 
 ## Getting started
 
-1. [Build and flash](#building-and-flashing) the firmware.
+1. [Install a pre-built release](#installing-a-pre-built-release), or
+   [build and flash](#building-and-flashing) it yourself.
 2. On the knob, hold the screen for 5 seconds to open **Settings**.
 3. **Wi-Fi**: pick your network and type the password with the knob and the keyboard.
 4. **Machine**: the knob looks for Makera machines on the network. Pick yours, or enter
@@ -234,6 +236,58 @@ Worth knowing in the settings:
   it; *Always shown*; *Hidden*.
 - **Screens**: the switch shows or hides a screen. Tap a name to pick it up, turn to
   move it, tap to drop it.
+
+---
+
+## Installing a pre-built release
+
+No Rust or toolchain needed, only Python's `esptool`. Works on macOS, Linux and Windows.
+
+> [!IMPORTANT]
+> Releases are **alpha**: expect bugs. Read the [warning](#makera-community-jog) at the
+> top first.
+
+1. Download the latest files from the
+   [Releases page](https://github.com/chixxi/makera-community-jog/releases):
+   `a-jog-…-full.bin` for a first install, `a-jog-…-update.bin` to update.
+2. Install esptool:
+
+   ```bash
+   pip install esptool
+   ```
+
+3. Connect the knob with a USB-C data cable. **The plug's orientation selects the chip**:
+   one way round you reach the ESP32-S3 (`/dev/cu.usbmodem…` on a Mac, `/dev/ttyACM…`
+   on Linux, a `COM` port on Windows), the other way the audio chip (`usbserial`, CH340).
+   If you see the wrong one, flip the plug. If neither appears, switch the knob off and on.
+   Below, replace `PORT` with your port.
+4. **Back up the original firmware** (16 MB, takes a few minutes), so you can always go
+   back:
+
+   ```bash
+   esptool --chip esp32s3 --port PORT read-flash 0 0x1000000 knob-original-backup.bin
+   ```
+
+5. **First install** (erases the knob's settings):
+
+   ```bash
+   esptool --chip esp32s3 --port PORT write-flash 0x0 a-jog-v0.1.0-alpha-full.bin
+   ```
+
+   **Updating** a knob that already runs A Jog (keeps Wi-Fi and all settings):
+
+   ```bash
+   esptool --chip esp32s3 --port PORT write-flash 0x20000 a-jog-v0.1.0-alpha-update.bin
+   ```
+
+6. The knob restarts and shows *A Jog* with the version. Continue with
+   [Getting started](#getting-started).
+
+To go back to the original firmware:
+
+```bash
+esptool --chip esp32s3 --port PORT write-flash 0 knob-original-backup.bin
+```
 
 ---
 

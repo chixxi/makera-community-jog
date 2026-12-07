@@ -395,7 +395,7 @@ impl Menu {
                 Row::new(ic, PAGE_NAMES[p], sub, tail).tint(if s.shown(p) { col } else { FAINT })
             }
 
-            (Screen::About, 0) => Row::new(I::Info, "the knob", format!("Version {}", env!("CARGO_PKG_VERSION")), Tail::None),
+            (Screen::About, 0) => Row::new(I::Info, "A Jog for Makera", format!("{} · by chixxi", crate::app::VERSION), Tail::None),
             (Screen::About, 1) => Row::new(I::Link, "Address", if env.wifi.ip.is_empty() { "—".into() } else { env.wifi.ip.clone() }, Tail::None),
             (Screen::About, 2) => Row::new(I::Wifi, "Signal", if env.wifi.state == WifiState::Up { format!("{} dBm", env.wifi.rssi) } else { "—".into() }, Tail::None),
             (Screen::About, 3) => Row::new(I::Lock, "MAC", env.mac.clone(), Tail::None),

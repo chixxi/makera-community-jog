@@ -8,7 +8,8 @@ feat=()
 [[ "$1" == "--dev" ]] && { feat=(--features devtools); shift }
 found=(/dev/cu.usbmodem*(N))
 port=${1:-$found[1]}
-cargo build --release $feat
+# Keep the builder's home folder (and user name) out of the binary's panic paths.
+cargo build --release $feat --config "target.xtensa-esp32s3-espidf.rustflags=['--remap-path-prefix=$HOME=~']"
 R=target/xtensa-esp32s3-espidf/release
 ESPTOOL=${ESPTOOL:-$HOME/.platformio/penv/bin/esptool}
 BOOT=$(ls -t $R/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -1)

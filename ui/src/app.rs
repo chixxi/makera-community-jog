@@ -26,6 +26,8 @@ use std::time::Instant;
 pub const HOLD_SECS: f32 = 5.0;
 const HOLD_SHOW: f32 = 0.45;
 const BOOT_SECS: f32 = 4.7;
+/// Shown on the boot screen and in Settings → About.
+pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -1001,7 +1003,7 @@ impl App {
             p.tick_mark(180.0 + sn * r0, cy - cs * r0, 180.0 + sn * r1, cy - cs * r1, 1.3 + 0.5 * mj, c, al);
         }
         // Wordmark, letter by letter out of the blur.
-        let word = "the knob";
+        let word = "A Jog";
         let f = crate::font::font(Face::Display);
         let size = 34.0;
         let (track, k0) = (2.5, size / f.size);
@@ -1012,11 +1014,17 @@ impl App {
             let d = i as f32 * 0.07;
             let e = out5(ramp(t, 1.75 + d, 2.5 + d));
             let q = ramp(t, 3.3 + d * 0.4, 3.65 + d * 0.4);
-            p.big_char(Face::Display, x + adv / 2.0 + (1.0 - e) * 10.0, 296.0 + 14.0 * (1.0 - e) - 14.0 * q * q, size,
+            p.big_char(Face::Display, x + adv / 2.0 + (1.0 - e) * 10.0, 282.0 + 14.0 * (1.0 - e) - 14.0 * q * q, size,
                 8.0 * (1.0 - e) + 8.0 * q, INK, e * (1.0 - q), c);
             x += adv + track;
         }
-        let e = out5(ramp(t, 2.3, 3.0)) * (1.0 - ramp(t, 3.25, 3.55));
-        p.text_tr(Face::Caption, 180.0, 320.0, Align::Center, 3.0, MUTE, e * 0.9, "FOR MAKERA");
+        // Below it, line by line: what, who, which version.
+        let lines: [(Face, f32, Rgb, f32, &str); 3] =
+            [(Face::Body, 307.0, MUTE, 0.95, "for Makera"), (Face::Caption, 324.0, MUTE, 0.75, "by chixxi"), (Face::Caption, 340.0, FAINT, 0.75, VERSION)];
+        for (i, (face, y, c, a, txt)) in lines.into_iter().enumerate() {
+            let d = i as f32 * 0.18;
+            let e = out5(ramp(t, 2.2 + d, 2.9 + d)) * (1.0 - ramp(t, 3.25 + d * 0.3, 3.55 + d * 0.3));
+            p.text(face, 180.0, y + 6.0 * (1.0 - e), Align::Center, c, e * a, txt);
+        }
     }
 }

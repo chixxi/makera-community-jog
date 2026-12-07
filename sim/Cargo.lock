@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "knob-ui"
-version = "1.0.0"
+version = "0.1.0-alpha"
 dependencies = [
  "fontdue",
  "log",

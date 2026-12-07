@@ -290,13 +290,13 @@ No Rust or toolchain needed, only Python's `esptool`. Works on macOS, Linux and 
 5. **First install** (erases the knob's settings):
 
    ```bash
-   esptool --chip esp32s3 --port PORT write-flash 0x0 a-jog-v0.1.0-alpha-full.bin
+   esptool --chip esp32s3 --port PORT write-flash 0x0 a-jog-v0.2.0-alpha-full.bin
    ```
 
    **Updating** a knob that already runs A Jog (keeps Wi-Fi and all settings):
 
    ```bash
-   esptool --chip esp32s3 --port PORT write-flash 0x20000 a-jog-v0.1.0-alpha-update.bin
+   esptool --chip esp32s3 --port PORT write-flash 0x20000 a-jog-v0.2.0-alpha-update.bin
    ```
 
 6. The knob restarts and shows *A Jog* with the version. Continue with

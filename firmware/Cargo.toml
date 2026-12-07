@@ -1,0 +1,43 @@
+[package]
+name = "the-knob"
+version = "1.0.0"
+edition = "2021"
+
+[workspace]
+
+[[bin]]
+name = "the-knob"
+harness = false
+
+[features]
+# USB console that can inject touch/knob input and dump frames. Never ship it
+# enabled on a knob that is paired with a live machine.
+devtools = []
+# Cycles through the screens and logs what they cost. Starts no Wi-Fi, so it
+# cannot reach any machine, and never writes the settings.
+bench = []
+
+[dependencies]
+anyhow = "1"
+log = "0.4"
+serde_json = "1"
+esp-idf-svc = { version = "0.54.2", features = ["experimental"] }
+knob-ui = { path = "../ui" }
+
+[build-dependencies]
+embuild = { version = "0.33.7", features = ["espidf"] }
+
+[profile.release]
+opt-level = 3
+
+
+lto = "fat"
+codegen-units = 1
+debug = 1
+
+[profile.dev]
+opt-level = 2
+
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_new_jpeg", version = "1.0.2" }
+bindings_header = "src/bindings.h"

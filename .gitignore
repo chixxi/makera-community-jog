@@ -1,0 +1,10 @@
+target/
+.embuild/
+.DS_Store
+sim/out/
+backup/
+# vendor package and an older, separate project: not part of this repository
+JC3636K518CN_knob_EN/
+esp32_carvera_jog/
+sdkconfig
+*.bin

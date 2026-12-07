@@ -1,0 +1,15 @@
+[package]
+name = "knob-sim"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+knob-ui = { path = "../ui" }
+png = "0.17"
+minifb = "0.28"
+zune-jpeg = "0.4"
+
+[profile.dev]
+opt-level = 2

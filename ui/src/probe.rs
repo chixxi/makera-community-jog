@@ -1,5 +1,6 @@
-//! 3D probing, as in the Community Controller: corners, edges, bores, bosses,
-//! angles, probe tip, calibration and the 4th axis.
+//! Probing, as in the Community Controller: Z height (3D or wired probe), then
+//! with the 3D probe corners, edges, bores, bosses, angles, probe tip,
+//! calibration and the 4th axis.
 //!
 //! Three levels: what to probe (a wheel), which way (the part from above, the
 //! probe acting it out), and the numbers. Every cycle starts with a hold.
@@ -8,7 +9,7 @@ use crate::app::{Ctx, Swap};
 use crate::env::*;
 use crate::font::Face;
 use crate::icons::*;
-use crate::machine::{is_3d_probe, num3, probe_3d, Cmd, Cont, Fw, Link, Op, State, View};
+use crate::machine::{is_3d_probe, num3, probe_3d, Cmd, Cont, Fw, Link, Op, State, Status, View};
 use crate::math::*;
 use crate::orb::Palette;
 use crate::raster::{Align, Painter};
@@ -64,6 +65,8 @@ const fn v(name: &'static str, sub: &'static str, cmd: &'static str, req: &'stat
     V { name, sub, cmd, req, drop, neg, carvera: false }
 }
 struct Cat {
+    /// Where its values are kept; stays put when categories are added
+    id: u8,
     name: &'static str,
     sub: &'static str,
     params: &'static [P],
@@ -92,10 +95,23 @@ const I: P = P { code: 'I', label: "Normally closed", kind: K::Toggle, hint: "No
 const X: P = p('X', "X distance", DIST, "");
 const Y: P = p('Y', "Y distance", DIST, "");
 
-pub const CATS: usize = 10;
-const MEASURE: usize = 9;
+pub const CATS: usize = 11;
+/// Z height: the firmware's own Z probe, which the wired probe can do too
+const ZH: usize = 0;
+const MEASURE: usize = 10;
 static CAT: [Cat; CATS] = [
     Cat {
+        id: 10,
+        name: "Z height",
+        sub: "Z zero on the top of the part",
+        params: &[],
+        vars: &[
+            v("Here", "Straight down, where the probe is", "M495", &[], &[], &[]),
+            v("Work origin", "Down at X0 Y0 of the work", "M495", &[], &[], &[]),
+        ],
+    },
+    Cat {
+        id: 0,
         name: "Outside corner",
         sub: "A corner, from outside the part",
         params: &[X, Y, p('E', "Probe depth", SMALL, "0"), D, H, F, KR, L, R, C, Q, pd('S', "Zero", ZERO3, 1.0), I],
@@ -107,6 +123,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 1,
         name: "Inside corner",
         sub: "A corner of a pocket, from inside",
         params: &[X, Y, D, H, F, KR, L, R, C, Q, pd('S', "Zero", ZERO3, 1.0), I],
@@ -118,6 +135,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 2,
         name: "Single axis",
         sub: "One edge, or the top surface",
         params: &[
@@ -141,6 +159,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 3,
         name: "Bore / pocket",
         sub: "The middle of a hole or pocket",
         params: &[X, Y, D, H, F, KR, L, R, C, Q, pd('S', "Zero X/Y", K::Toggle, 1.0), I],
@@ -152,6 +171,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 4,
         name: "Boss / block",
         sub: "The middle of a pin or block",
         params: &[
@@ -178,6 +198,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 5,
         name: "Angle",
         sub: "How far a part is turned",
         params: &[
@@ -204,6 +225,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 6,
         name: "Probe tip",
         sub: "Measures the ball against a known size",
         params: &[
@@ -228,6 +250,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 7,
         name: "Calibration",
         sub: "4th axis and anchor positions",
         params: &[
@@ -248,6 +271,7 @@ static CAT: [Cat; CATS] = [
         ],
     },
     Cat {
+        id: 8,
         name: "4th axis",
         sub: "Levels the stock on the A axis",
         params: &[
@@ -263,6 +287,7 @@ static CAT: [Cat; CATS] = [
         vars: &[v("Level", "Two touches, then A turns level", "M465.1", &['Y', 'H'], &[], &[])],
     },
     Cat {
+        id: 9,
         name: "Probe length",
         sub: "Measures the 3D probe on the tool sensor",
         params: &[],
@@ -271,7 +296,7 @@ static CAT: [Cat; CATS] = [
 ];
 
 fn key(cat: usize, code: char) -> String {
-    format!("{cat}{code}")
+    format!("{}{code}", CAT[cat].id)
 }
 fn fmt(k: K, v: f32) -> String {
     match k {
@@ -281,12 +306,21 @@ fn fmt(k: K, v: f32) -> String {
     }
 }
 
-/// The line the Controller would send for this, or what is missing.
+/// The line the Controller would send for this, or what is missing. For Z
+/// height, `x` and `y` are where the machine is now, in work coordinates.
 pub fn gcode(cat: usize, var: usize, vals: &dyn Fn(char) -> Option<f32>) -> Result<String, &'static str> {
     let c = &CAT[cat];
     let v = &c.vars[var];
     if cat == MEASURE {
         return Ok("M491".into());
+    }
+    if cat == ZH {
+        // Lifts to clearance, goes to X/Y, probes down twice, sets Z0 there.
+        let (x, y) = match var {
+            0 => (vals('x').ok_or("Position")?, vals('y').ok_or("Position")?),
+            _ => (0.0, 0.0),
+        };
+        return Ok(format!("M495 X{} Y{} O0 F0", num3(x), num3(y)));
     }
     let mut out = v.cmd.to_string();
     for p in c.params {
@@ -310,6 +344,16 @@ pub fn gcode(cat: usize, var: usize, vals: &dyn Fn(char) -> Option<f32>) -> Resu
         out.push_str(&num3(x));
     }
     Ok(out)
+}
+
+/// What would be sent: the stored values, and for Z height where we are.
+fn line(cat: usize, var: usize, s: &crate::settings::Settings, st: &Status) -> Result<String, &'static str> {
+    gcode(cat, var, &|code| match code {
+        'x' if st.has_pos => Some(st.wpos[0]),
+        'y' if st.has_pos => Some(st.wpos[1]),
+        'x' | 'y' => None,
+        _ => s.probe_value(&key(cat, code)),
+    })
 }
 
 pub struct Probing {
@@ -416,8 +460,13 @@ impl Probing {
         PAL
     }
 
+    /// A probe of some kind is in: the 3D probe, or the wired one (tool 0).
     fn installed(v: &View) -> bool {
-        is_3d_probe(v.status.tool)
+        is_3d_probe(v.status.tool) || v.status.tool == 0
+    }
+    /// This category needs the 3D probe, and the wired one is in.
+    fn wrong_probe(cat: usize, v: &View) -> bool {
+        cat != ZH && !is_3d_probe(v.status.tool)
     }
     /// Variants this machine has.
     fn vars(&self, v: &View, cat: usize) -> Vec<usize> {
@@ -433,9 +482,7 @@ impl Probing {
         CAT[self.cat].params.iter().filter(|p| !var.drop.contains(&p.code)).copied().collect()
     }
     fn line(&self, c: &Ctx) -> Result<String, &'static str> {
-        let cat = self.cat;
-        let s = &*c.s;
-        gcode(cat, self.var(&c.env.machine), &|code| s.probe_value(&key(cat, code)))
+        line(self.cat, self.var(&c.env.machine), c.s, &c.env.machine.status)
     }
     fn refused(&self, c: &Ctx) -> Option<&'static str> {
         let v = &c.env.machine;
@@ -447,6 +494,9 @@ impl Probing {
         }
         if !Self::installed(v) {
             return Some("3D probe not in the spindle");
+        }
+        if Self::wrong_probe(self.cat, v) {
+            return Some("Needs the 3D probe");
         }
         if v.fw.is_none() {
             return Some("Identifying machine");
@@ -767,12 +817,16 @@ impl Probing {
             ("Probing…", false)
         } else {
             match self.level {
+                _ if Self::wrong_probe(self.cat, v) => ("Needs the 3D probe", true),
                 0 => ("Turn to choose, tap to open", false),
                 1 => ("Turn to choose, tap for values", false),
                 _ if self.edit => ("Turn to change, tap when done", false),
                 _ => match (missing, lock) {
                     (Some(_), _) => ("Set the values marked in amber", true),
                     (_, Some(l)) => (l, true),
+                    _ if self.cat == ZH && self.var(v) == 0 => ("Lifts, probes down, sets Z0", false),
+                    _ if self.cat == ZH => ("Lifts, goes to X0 Y0, sets Z0", false),
+                    _ if self.cat == MEASURE => ("Down onto the tool sensor", false),
                     _ => ("Tap a value to change it", false),
                 },
             }
@@ -957,9 +1011,9 @@ impl Probing {
     /// The same test as `refused`, from what drawing has to hand.
     fn press_refused(&self, v: &View, s: &crate::settings::Settings) -> Option<()> {
         let cat = self.cat;
-        let line = gcode(cat, self.var(v), &|code| s.probe_value(&key(cat, code))).ok()?;
+        let line = line(cat, self.var(v), s, &v.status).ok()?;
         let r = if cat == MEASURE { Op::Calibrate.refused(&v.status) } else { Op::Probe(line).refused(&v.status) };
-        (r.is_some() || blocked(v).is_some()).then_some(())
+        (r.is_some() || blocked(v).is_some() || Self::wrong_probe(cat, v)).then_some(())
     }
 
     fn draw_gate(&self, p: &mut Painter, v: &View) {
@@ -979,8 +1033,8 @@ impl Probing {
         p.rrect(160.0, 46.0, 40.0, 22.0, 7.0, INK, 0.22);
         p.rrect(167.0, 66.0, 26.0, 10.0, 4.0, INK, 0.34);
         stylus(p, 180.0, 132.0 - 44.0 * up, 1.0, PAL.accent, 0.9, t);
-        p.big(Face::Display, 180.0, 202.0, 26.0, Align::Center, 0.0, INK, 1.0, "No 3D probe");
-        p.text(Face::Caption, 180.0, 222.0, Align::Center, MUTE, 1.0, "Put it in, and it measures itself");
+        p.big(Face::Display, 180.0, 202.0, 26.0, Align::Center, 0.0, INK, 1.0, "No probe");
+        p.text(Face::Caption, 180.0, 222.0, Align::Center, MUTE, 1.0, "3D probe, or the wired one for Z");
         let h = clamp01(self.held / HOLD_SECS);
         let busy = self.sent.is_some();
         let off = !busy && self.install_refused(v).is_some();
@@ -1058,11 +1112,14 @@ enum Shape {
     Chuck,
     Stock,
     Sensor,
+    /// A part's top face, seen from above
+    Top,
 }
 
 /// What to draw and how the probe moves, in part units (-1..1, Y up).
 fn plan(cat: usize, var: usize) -> (Shape, Vec<Tap>, Option<(f32, f32)>) {
     const PR: f32 = 0.08;
+    let cat = CAT[cat].id as usize;
     let corner = |sx: f32, sy: f32| (sx, sy);
     let c4 = [corner(-1.0, 1.0), corner(1.0, 1.0), corner(1.0, -1.0), corner(-1.0, -1.0)];
     match cat {
@@ -1147,6 +1204,11 @@ fn plan(cat: usize, var: usize) -> (Shape, Vec<Tap>, Option<(f32, f32)>) {
             _ => (Shape::Anchor, vec![tx(0.1, 0.1, -0.25 + PR, 0.1), ty(0.1, 0.1, 0.1, -0.25 + PR)], Some((-0.25, -0.25))),
         },
         8 => (Shape::Stock, vec![tz(0.2, 0.25), tz(0.2, -0.25)], None),
+        // Z height: here, or at the work origin (front left, as most set it)
+        10 => {
+            let at = if var == 0 { (0.12, 0.08) } else { (-0.42, -0.3) };
+            (Shape::Top, vec![tz(at.0, at.1)], Some(at))
+        }
         _ => (Shape::Sensor, vec![tz(0.0, 0.0)], None),
     }
 }
@@ -1155,6 +1217,7 @@ fn plan(cat: usize, var: usize) -> (Shape, Vec<Tap>, Option<(f32, f32)>) {
 #[allow(clippy::too_many_arguments)]
 fn scene(p: &mut Painter, cat: usize, var: usize, t: f32, cx: f32, cy: f32, s: f32, a: f32, live: bool) {
     let (shape, taps, zero) = plan(cat, var);
+    let cat = CAT[cat].id as usize;
     let at = |u: f32, v: f32| (cx + u * s, cy - v * s);
     let body = PANEL.mix(INK, 0.18);
     let rim = INK;
@@ -1239,6 +1302,20 @@ fn scene(p: &mut Painter, cat: usize, var: usize, t: f32, cx: f32, cy: f32, s: f
             // A turns until it is level
             let q = (t * 0.25).rem_euclid(1.0);
             p.comet(cx + 0.85 * s, cy, 0.3 * s, 2.0, 0.6 + 0.5 * q, 0.35, RZ, 0.7 * a);
+        }
+        Shape::Top => {
+            // Wood-like top face with grain, and the work axes from origin
+            let (w, h) = (0.62, 0.46);
+            let (x0, y0) = at(-w, h);
+            p.rrect(x0, y0, 2.0 * w * s, 2.0 * h * s, 0.06 * s, body, 0.9 * a);
+            for i in 0..5 {
+                let (g0, g1) = (at(-w + 0.06, h - 0.14 - 0.17 * i as f32), at(w - 0.06, h - 0.1 - 0.17 * i as f32));
+                p.line(g0.0, g0.1, g1.0, g1.1, 1.0, INK, 0.07 * a);
+            }
+            p.rrect_line(x0, y0, 2.0 * w * s, 2.0 * h * s, 0.06 * s, 1.2, rim, 0.35 * a);
+            let o = at(-0.42, -0.3);
+            p.tick_mark(o.0, o.1, o.0 + 0.3 * s, o.1, 1.4, RX, 0.55 * a);
+            p.tick_mark(o.0, o.1, o.0, o.1 - 0.3 * s, 1.4, RY, 0.55 * a);
         }
         Shape::Sensor => {
             let (x0, y0) = at(-0.3, 0.3);

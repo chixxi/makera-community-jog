@@ -420,7 +420,7 @@ fn own_jogging_is_not_a_job() {
 #[test]
 fn camera_opens_only_while_it_is_looked_at() {
     let mut r = Rig::new();
-    r.app.settings.hidden = vec![FANS as u8, ACTIONS as u8, SCALING as u8, JOBS as u8, PROBE as u8];
+    r.app.settings.hidden = vec![FANS as u8, ACTIONS as u8, SCALING as u8, JOBS as u8, PROBE as u8, VACUUM as u8];
     let last = |r: &mut Rig| {
         let v = r.app.out.iter().rev().find_map(|a| match a { Action::Camera(b) => Some(*b), _ => None });
         r.app.out.clear();
@@ -471,12 +471,12 @@ fn the_knob_moves_nothing_on_any_other_screen() {
     r.tap(X);
     r.knob(1);
     assert!(r.moved() != 0.0);
-    for p in [TOOLS, SCALING, FANS, ACTIONS, PROBE, CAMERA] {
+    for p in [TOOLS, SCALING, VACUUM, FANS, ACTIONS, PROBE, CAMERA] {
         r.swipe(280.0, 80.0);
         assert_eq!(r.app.page, p);
         quiet(&mut r, "other page");
     }
-    for _ in 0..8 {
+    for _ in 0..9 {
         r.swipe(80.0, 280.0);
     }
     assert_eq!(r.app.page, STATUS);
@@ -634,15 +634,15 @@ fn each_axis_can_be_turned_around_on_its_own() {
 #[test]
 fn screens_can_be_hidden_and_sorted_and_camera_stays_last() {
     let mut s = Settings::default();
-    assert!(s.toggle(TOOLS) && s.toggle(FANS) && s.toggle(SCALING));
+    assert!(s.toggle(TOOLS) && s.toggle(FANS) && s.toggle(SCALING) && s.toggle(VACUUM));
     assert!(!s.toggle(STATUS), "status is where dismissed alerts live");
     assert!(s.shift(2, -1) && s.shift(1, -1), "jog first");
-    assert!(!s.shift(7, 1), "nothing goes past the camera");
-    assert!(!s.shift(8, -1), "the camera does not move");
+    assert!(!s.shift(8, 1), "nothing goes past the camera");
+    assert!(!s.shift(9, -1), "the camera does not move");
     let s = Settings::from_json(&s.to_json());
     assert_eq!(s.slots().all(), [JOG, STATUS, JOBS, ACTIONS, PROBE, CAMERA]);
     // Nonsense in storage is repaired, not fatal.
-    let f = Settings::from_json(r#"{"order":[3,9,1,1],"hidden":[0,1,2,3,4,5,6,7,8,77],"city":"Berlin"}"#);
+    let f = Settings::from_json(r#"{"order":[3,9,1,1],"hidden":[0,1,2,3,4,5,6,7,8,9,77],"city":"Berlin"}"#);
     assert_eq!((f.slots().all(), f.city.as_str()), (&[STATUS][..], "Berlin"));
     assert_eq!(*f.order.last().unwrap() as usize, CAMERA);
 
@@ -694,10 +694,10 @@ fn sorting_screens_with_the_knob() {
     assert_eq!(r.app.settings.order[4] as usize, JOG);
     r.knob(9);
     r.run(0.6);
-    assert_eq!(r.app.settings.order[7] as usize, JOG, "stops before the camera");
+    assert_eq!(r.app.settings.order[8] as usize, JOG, "stops before the camera");
     r.tap((150.0, 178.0)); // drop
     r.knob(-1);
-    assert_eq!(r.app.settings.order[7] as usize, JOG, "dropped: the knob only scrolls");
+    assert_eq!(r.app.settings.order[8] as usize, JOG, "dropped: the knob only scrolls");
     r.knob(1);
     r.run(0.6);
     r.tap((285.0, 178.0)); // switch
@@ -1126,7 +1126,9 @@ fn without_the_3d_probe_the_screen_offers_to_put_it_in() {
 #[test]
 fn a_probing_cycle_is_chosen_set_and_held() {
     let mut r = probing(PROBED);
-    // Outside corner, back right
+    // Outside corner (second on the wheel, after Z height), back right
+    r.knob(1);
+    r.run(0.9);
     r.tap((180.0, 160.0));
     assert_eq!(r.app.probing.level(), 1);
     r.knob(1);
@@ -1162,7 +1164,7 @@ fn a_probing_cycle_is_chosen_set_and_held() {
     assert_eq!(r.app.probing.level(), 0);
     // Turning a value below zero hands it back to the firmware.
     r.app.settings.set_probe_value("0F".into(), Some(10.0));
-    assert!(knob_ui::probe::gcode(0, 0, &|c| r.app.settings.probe_value(&format!("0{c}"))).unwrap().contains(" F10"));
+    assert!(knob_ui::probe::gcode(1, 0, &|c| r.app.settings.probe_value(&format!("0{c}"))).unwrap().contains(" F10"));
 }
 
 #[test]
@@ -1171,28 +1173,155 @@ fn every_probing_cycle_says_what_the_controller_would() {
     let set = |pairs: &'static [(char, f32)]| move |c: char| pairs.iter().find(|p| p.0 == c).map(|p| p.1);
     let xy: &[(char, f32)] = &[('X', 10.0), ('Y', 8.0), ('Z', 5.0), ('E', 3.0), ('R', 6.0), ('H', 4.0)];
     let cases = [
-        (0, 0, "M464 X10 Y-8 E3 H4 R6 S1"),
-        (0, 3, "M464 X10 Y8 E3 H4 R6 S1"),
-        (1, 1, "M463 X-10 Y-8 H4 R6 S1"),
-        (2, 0, "M466 Y-8 R6 S2"),
-        (2, 2, "M466 Z-5 R6 S2"),
-        (2, 3, "M466 X-10 R6 S2"),
-        (3, 0, "M461 X10 H4 R6 S1"),
-        (3, 2, "M461 X10 Y8 H4 R6 S1"),
-        (4, 1, "M462 Y8 E3 H4 R6 S1"),
-        (5, 0, "M465 X10 E-3 H4 R6 S1"),
-        (5, 1, "M465 Y8 E3 H4 R6 S1"),
-        (6, 0, "M460.1 X10 E3 H4 R6"),
-        (6, 2, "M460.2 Y8 E3 H4 R6"),
-        (7, 1, "M469.5 X10 H4 R6"),
-        (7, 2, "M469.1"),
-        (8, 0, "M465.1 Y8 H4 R6 V1 S1"),
-        (9, 0, "M491"),
+        (1, 0, "M464 X10 Y-8 E3 H4 R6 S1"),
+        (1, 3, "M464 X10 Y8 E3 H4 R6 S1"),
+        (2, 1, "M463 X-10 Y-8 H4 R6 S1"),
+        (3, 0, "M466 Y-8 R6 S2"),
+        (3, 2, "M466 Z-5 R6 S2"),
+        (3, 3, "M466 X-10 R6 S2"),
+        (4, 0, "M461 X10 H4 R6 S1"),
+        (4, 2, "M461 X10 Y8 H4 R6 S1"),
+        (5, 1, "M462 Y8 E3 H4 R6 S1"),
+        (6, 0, "M465 X10 E-3 H4 R6 S1"),
+        (6, 1, "M465 Y8 E3 H4 R6 S1"),
+        (7, 0, "M460.1 X10 E3 H4 R6"),
+        (7, 2, "M460.2 Y8 E3 H4 R6"),
+        (8, 1, "M469.5 X10 H4 R6"),
+        (8, 2, "M469.1"),
+        (9, 0, "M465.1 Y8 H4 R6 V1 S1"),
+        (10, 0, "M491"),
     ];
     for (c, v, want) in cases {
         assert_eq!(gcode(c, v, &set(xy)).unwrap(), want, "{c}/{v}");
     }
-    assert!(gcode(0, 0, &|_| None).is_err());
-    assert_eq!(gcode(5, 1, &set(&[('Y', 4.0)])).unwrap(), "M465 Y4 E2 S1", "probe depth defaults to 2");
-    assert_eq!(gcode(1, 0, &set(&[('X', 1.0), ('Y', 1.0), ('I', 1.0)])).unwrap(), "M463 X1 Y-1 S1 I1");
+    assert!(gcode(1, 0, &|_| None).is_err());
+    assert_eq!(gcode(6, 1, &set(&[('Y', 4.0)])).unwrap(), "M465 Y4 E2 S1", "probe depth defaults to 2");
+    assert_eq!(gcode(2, 0, &set(&[('X', 1.0), ('Y', 1.0), ('I', 1.0)])).unwrap(), "M463 X1 Y-1 S1 I1");
+    // Z height: the firmware's own Z probe, where the probe is or at the work origin.
+    assert_eq!(gcode(0, 0, &set(&[('x', 12.5), ('y', -3.25)])).unwrap(), "M495 X12.5 Y-3.25 O0 F0");
+    assert_eq!(gcode(0, 1, &|_| None).unwrap(), "M495 X0 Y0 O0 F0");
+    assert!(gcode(0, 0, &|_| None).is_err(), "no position, no probing here");
+    assert!(is_probe_line("M495 X12.5 Y-3.25 O0 F0"));
+    assert!(!is_probe_line("M495 X1 Y1 A10 B10 I3 J3 H5"), "never auto-levelling");
+}
+
+#[test]
+fn z_height_works_with_the_wired_probe_too() {
+    // The wired probe (tool 0) is in: Z height, here, straight down.
+    let mut r = probing("<Idle|MPos:0,0,0,0|WPos:12.5,-3.25,4,0|T:0,0,-1>");
+    r.tap((180.0, 160.0));
+    r.run(0.5);
+    r.tap((180.0, 160.0));
+    r.run(0.5);
+    assert_eq!(r.app.probing.level(), 2);
+    r.hold(PROBE_GO, 1.4);
+    assert_eq!(ops(&mut r), vec![Op::Probe("M495 X12.5 Y-3.25 O0 F0".into())]);
+    // The corner cycles need the 3D probe: nothing is sent with the wired one.
+    let mut r = probing("<Idle|MPos:0,0,0,0|WPos:0,0,0,0|T:0,0,-1>");
+    r.knob(1);
+    r.run(0.9);
+    r.tap((180.0, 160.0));
+    r.run(0.5);
+    r.tap((180.0, 160.0));
+    r.run(0.5);
+    r.app.settings.set_probe_value("0X".into(), Some(5.0));
+    r.app.settings.set_probe_value("0Y".into(), Some(5.0));
+    r.hold(PROBE_GO, 1.4);
+    assert!(ops(&mut r).is_empty());
+    // And the machine side refuses a 3D cycle with the wired probe anyway.
+    let st = parse_status("<Idle|MPos:0,0,0|T:0,0,-1>").unwrap();
+    assert!(Op::Probe("M464 X5 Y5".into()).refused(&st).is_some());
+    assert!(Op::Probe("M495 X0 Y0 O0 F0".into()).refused(&st).is_none());
+}
+
+#[test]
+fn the_display_turns_off_and_the_waking_turn_moves_nothing() {
+    let mut r = Rig::new();
+    r.app.settings.dim_after = 30;
+    r.app.settings.off_after = 60;
+    r.jog_page();
+    r.tap(X);
+    r.knob(1);
+    assert!(r.moved() != 0.0);
+    r.run(31.0);
+    assert!(!r.app.dark(), "dimmed, not off");
+    assert_eq!(r.app.jog_axis(), None, "dimming lets go of the axis");
+    r.run(31.0);
+    assert!(r.app.dark(), "off after a minute");
+    let bl = r.app.out.iter().rev().find_map(|a| match a { Action::Backlight(b) => Some(*b), _ => None });
+    assert_eq!(bl, Some(0.0));
+    // The turn that wakes it only wakes it.
+    r.knob(3);
+    assert_eq!(r.moved(), 0.0);
+    r.run(1.0);
+    assert!(!r.app.dark());
+    r.knob(3);
+    assert_eq!(r.moved(), 0.0, "no axis is chosen any more");
+    // Never: it only dims.
+    let mut r = Rig::new();
+    r.app.settings.off_after = 0;
+    r.app.settings.dim_after = 30;
+    r.run(4000.0);
+    assert!(!r.app.dark());
+}
+
+fn vac_cmds(r: &mut Rig) -> Vec<Cmd> {
+    let v = r.app.out.iter().filter_map(|a| match a {
+        Action::Machine(c @ (Cmd::Vacuum(_) | Cmd::Light(_))) => Some(c.clone()),
+        _ => None,
+    });
+    let v = v.collect();
+    r.app.out.clear();
+    v
+}
+
+#[test]
+fn vacuum_goes_off_auto_power_and_the_light_switches() {
+    let mut r = Rig::new();
+    r.status("<Idle|MPos:0,0,0,0|WPos:0,0,0,0|S:0,0,100,0,30,31,0,0,0|T:1,0,-1>");
+    r.env.machine.version = "2.3.0c".into();
+    r.env.machine.extras = Some(Extras { light: false, vac: Some(0) });
+    r.app.go_page(VACUUM);
+    r.run(0.6);
+    r.knob(1);
+    r.run(0.6);
+    assert!(vac_cmds(&mut r).is_empty(), "turning does nothing until the vacuum is chosen");
+    r.tap((108.0, 190.0));
+    r.knob(1);
+    r.run(0.6);
+    assert!(matches!(vac_cmds(&mut r)[..], [Cmd::Vacuum(Vac::Auto)]));
+    r.knob(1);
+    r.run(0.6);
+    assert!(matches!(vac_cmds(&mut r)[..], [Cmd::Vacuum(Vac::Level(10))]));
+    r.knob(-2);
+    r.run(0.6);
+    assert!(matches!(vac_cmds(&mut r)[..], [Cmd::Vacuum(Vac::Off)]), "back past auto to off");
+    // The light is one tap.
+    r.tap((252.0, 190.0));
+    assert!(matches!(vac_cmds(&mut r)[..], [Cmd::Light(true)]));
+    // Offline, nothing at all.
+    r.env.machine.link = Link::Searching;
+    r.run(0.5);
+    r.tap((252.0, 190.0));
+    r.tap((108.0, 190.0));
+    r.knob(3);
+    r.run(0.6);
+    assert!(vac_cmds(&mut r).is_empty());
+}
+
+#[test]
+fn vacuum_and_light_as_the_firmware_says_them() {
+    assert_eq!(vac_lines(Vac::Auto, Fw::Community), ["M852", "M331.3"]);
+    assert_eq!(vac_lines(Vac::Level(60), Fw::Community), ["M332.3", "M851 S60"]);
+    assert_eq!(vac_lines(Vac::Off, Fw::Community), ["M332.3", "M852"]);
+    assert_eq!(vac_lines(Vac::Auto, Fw::Stock), ["M852", "M331"]);
+    assert_eq!((light_line(true), light_line(false)), ("M821", "M822"));
+    let x = parse_extras("{S:0,0|V:1,30|F:0,0|G:1,0,0,1,80|T:0}").unwrap();
+    assert_eq!(x, Extras { light: true, vac: Some(80) });
+    assert_eq!(parse_extras("{V:1,30|F:0,0|G:0,0,0,0,80}").unwrap().vac, Some(0), "off reads as 0");
+    assert_eq!(parse_extras("{V:1,30|F:0,0|G:0}").unwrap().vac, None);
+    let s = parse_status("<Idle|MPos:0,0,0|S:0.0,0.0,100.0,0,30.0,31.0,0,0,1>").unwrap();
+    assert_eq!((s.ext_mode, vac_auto(Fw::Community, &s)), (Some(true), Some(true)));
+    assert!(!vac_auto_supported(Fw::Community, "2.1.0c"));
+    assert!(vac_auto_supported(Fw::Community, "2.3.0c-RC2"));
 }

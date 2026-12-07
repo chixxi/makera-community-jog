@@ -29,3 +29,4 @@ pub mod tools;
 pub mod viewer;
 pub mod theme;
 pub mod tz;
+pub mod vacuum;

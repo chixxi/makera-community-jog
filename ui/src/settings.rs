@@ -11,10 +11,11 @@ pub const ACTIONS: usize = 5;
 pub const SCALING: usize = 6;
 pub const JOBS: usize = 7;
 pub const PROBE: usize = 8;
-pub const PAGES: usize = 9;
+pub const VACUUM: usize = 9;
+pub const PAGES: usize = 10;
 /// The camera always comes last.
-const ORDER: [u8; PAGES] = [STATUS as u8, JOBS as u8, JOG as u8, TOOLS as u8, SCALING as u8, FANS as u8, ACTIONS as u8, PROBE as u8, CAMERA as u8];
-pub const PAGE_NAMES: [&str; PAGES] = ["Status", "Jog", "Tools", "Camera", "Fans", "Actions", "Scaling", "Job", "Probing"];
+const ORDER: [u8; PAGES] = [STATUS as u8, JOBS as u8, JOG as u8, TOOLS as u8, SCALING as u8, VACUUM as u8, FANS as u8, ACTIONS as u8, PROBE as u8, CAMERA as u8];
+pub const PAGE_NAMES: [&str; PAGES] = ["Status", "Jog", "Tools", "Camera", "Fans", "Actions", "Scaling", "Job", "Probing", "Vacuum & light"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Net {
@@ -32,6 +33,8 @@ pub struct Settings {
     pub brightness: u8,
     /// Seconds until the display dims, 0 = never
     pub dim_after: u16,
+    /// Seconds until the display turns off completely, 0 = never
+    pub off_after: u16,
     pub theme: u8,
     /// Quarter turns of the picture, clockwise
     pub rotation: u8,
@@ -65,6 +68,7 @@ impl Default for Settings {
             h24: true,
             brightness: 90,
             dim_after: 300,
+            off_after: 1800,
             theme: 0,
             rotation: 0,
             battery: 0,

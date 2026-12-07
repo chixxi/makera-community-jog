@@ -447,6 +447,28 @@ fn fans_are_read_and_set() {
 }
 
 #[test]
+fn vacuum_and_light_are_read_and_set() {
+    let f = fake(IDLE);
+    *f.version.lock().unwrap() = "2.3.0c-RC2".into();
+    let (tx, v) = start(f.port);
+    assert!(wait(3000, || v.lock().unwrap().fw.is_some()));
+    tx.send(Cmd::WatchExtras(true)).unwrap();
+    assert!(wait(3000, || v.lock().unwrap().extras == Some(Extras { light: true, vac: Some(0) })));
+    tx.send(Cmd::Vacuum(Vac::Level(60))).unwrap();
+    assert!(wait(2000, || f.sent("M332.3").len() == 1 && f.sent("M851 S60").len() == 1));
+    tx.send(Cmd::Vacuum(Vac::Auto)).unwrap();
+    assert!(wait(2000, || f.sent("M331.3").len() == 1 && f.sent("M852").len() == 1));
+    tx.send(Cmd::Light(false)).unwrap();
+    assert!(wait(2000, || f.sent("M822").len() == 1));
+    // Not in an alarm.
+    f.set("<Alarm|MPos:0,0,0|H:1>");
+    assert!(wait(3000, || v.lock().unwrap().status.state == State::Alarm));
+    tx.send(Cmd::Light(true)).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(f.sent("M821").is_empty());
+}
+
+#[test]
 fn actions_go_out_once_and_only_from_rest() {
     let f = fake("<Idle|MPos:0,0,0,0|WPos:1,2,3,4|T:1,0,-1>");
     let (tx, v) = start(f.port);

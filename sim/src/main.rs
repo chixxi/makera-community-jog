@@ -273,6 +273,77 @@ fn shots_readme() {
     t.shot("readme_tools");
 }
 
+fn shots7() {
+    let st = "<Idle|MPos:0,0,0,0|WPos:12.5,-3.25,4,0|S:0.0,0.0,100.0,0,31.0,33.0,0,0,0|T:1,0,-1>";
+    let mut s = Sim::new();
+    s.online(st);
+    s.env.machine.version = "2.3.0c".into();
+    s.env.machine.extras = Some(Extras { light: false, vac: Some(0) });
+    s.run(6.0);
+    s.app.go_page(VACUUM);
+    s.run(1.5);
+    s.shot("v_off");
+    s.tap(108.0, 190.0);
+    s.run(0.6);
+    s.shot("v_sel");
+    s.knob(1);
+    s.run(0.2);
+    s.shot("v_auto0");
+    s.run(1.0);
+    s.shot("v_auto");
+    // Auto with the spindle on: the machine runs it at its vacuum power
+    s.env.machine.status = parse_status("<Run|MPos:0,0,0,0|WPos:0,0,0,0|S:12000,12000,100.0,0,31.0,33.0,0,0,1|T:1,0,-1>").unwrap();
+    s.env.machine.extras = Some(Extras { light: true, vac: Some(80) });
+    s.env.machine.fans_at = Some(Instant::now());
+    s.run(2.0);
+    s.shot("v_auto_on");
+    s.env.machine.status = parse_status(st).unwrap();
+    s.env.machine.extras = Some(Extras { light: true, vac: Some(0) });
+    s.run(1.0);
+    for _ in 0..12 {
+        s.knob(1);
+        s.run(0.05);
+    }
+    s.run(0.2);
+    s.shot("v_turn");
+    s.env.machine.extras = Some(Extras { light: true, vac: Some(65) });
+    s.env.machine.fans_at = Some(Instant::now());
+    s.run(2.0);
+    s.shot("v_manual");
+    s.tap(252.0, 190.0);
+    s.run(0.3);
+    s.shot("v_light_off0");
+    s.env.machine.extras = Some(Extras { light: false, vac: Some(65) });
+    s.env.machine.fans_at = Some(Instant::now());
+    s.run(1.5);
+    s.shot("v_light_off");
+    // Z height with the wired probe
+    s.env.machine.status = parse_status("<Idle|MPos:0,0,0,0|WPos:12.5,-3.25,4,0|S:0.0,0.0,100.0,0,31.0,33.0,0,0,0|T:0,0,-1>").unwrap();
+    s.app.go_page(PROBE);
+    s.run(2.0);
+    s.shot("z_cat");
+    s.knob(1);
+    s.run(1.0);
+    s.shot("z_wired_corner");
+    s.knob(-1);
+    s.run(0.8);
+    s.tap(180.0, 160.0);
+    s.run(1.0);
+    s.shot("z_here");
+    s.knob(1);
+    s.run(1.0);
+    s.shot("z_origin");
+    s.knob(-1);
+    s.run(0.6);
+    s.tap(180.0, 160.0);
+    s.run(1.0);
+    s.shot("z_go");
+    s.app.go_page(PROBE);
+    s.env.machine.status = parse_status("<Idle|MPos:0,0,0,0|WPos:0,0,0,0|T:3,0,-1>").unwrap();
+    s.run(2.0);
+    s.shot("z_gate");
+}
+
 fn shots6() {
     let mut s = Sim::new();
     s.online("<Idle|MPos:0,0,0,0|WPos:0,0,0,0|T:1,0,-1>");
@@ -931,6 +1002,7 @@ fn main() {
             }
         }
         Some("shots6") => shots6(),
+        Some("shots7") => shots7(),
         Some("readme") => shots_readme(),
         Some("shots5") => shots5(),
         Some("shots4") => shots4(),

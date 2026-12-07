@@ -65,6 +65,9 @@ and a liquid-light look, and runs at about 60 fps on a small ESP32-S3.
 | Status, job progress, tool list, notifications | ✅ Used daily |
 | Jogging | ✅ Tested |
 | Scaling (feed/spindle override), fans | ✅ Tested |
+| Vacuum &amp; light | 🟡 New, not yet tested on a machine |
+| Z height probing (3D and wired probe) | 🟡 New, not yet tested on a machine |
+| Display off | ✅ Tested in the simulator and tests |
 | Pause / resume / stop | ✅ Tested |
 | Home, tool change, calibrate | ✅ Tested |
 | Go to (clearance, work origin, anchors) | 🟡 Implemented, lightly tested |
@@ -131,17 +134,22 @@ Nothing has to be soldered or opened.
 - Home, change tool (wheel of all tools, including the 3D probe), calibrate tool length.
 - Go to clearance, work origin, the job's path origin, anchor 1 and anchor 2.
 
-**3D probing** (Community firmware)
-- Outside corners, inside corners, single axis, bore/pocket, boss/block, angle, probe tip,
-  calibration, 4th axis and probe length.
+**Probing** (Community firmware)
+- **Z height** first: sets Z zero on the top of the part, right where the probe is or at
+  the work origin. Works with the **3D probe and with the wired probe**, using the
+  firmware's own Z probe (`M495`).
+- With the 3D probe: outside corners, inside corners, single axis, bore/pocket,
+  boss/block, angle, probe tip, calibration, 4th axis and probe length.
 - Each type has an animated picture of what will be probed, and every direction and
   value is explained on screen.
 - Sends exactly the commands the Community Controller would (`M460`…`M469`, `M491`).
   Values are remembered.
-- Offers to put the 3D probe in if it isn't, and is locked while a job runs.
+- Offers to put the 3D probe in if no probe is in, and is locked while a job runs.
 
-**Overrides and fans**
+**Overrides, vacuum, light and fans**
 - Feed and spindle override, 10–200 % with a stop at 100 %, plus real feed and speed.
+- External vacuum: off, automatic (on with the spindle) or a power set by hand, always
+  showing the power it really runs at. Machine light on and off.
 - Spindle and power-unit fan speed and temperature.
 
 **Camera**
@@ -149,7 +157,9 @@ Nothing has to be soldered or opened.
 
 **Settings** (hold the screen for 5 seconds)
 - Wi-Fi with an on-screen keyboard, automatic machine discovery or manual IP.
-- Time zone and 24-hour clock, brightness, colour, display rotation, dim timeout.
+- Time zone and 24-hour clock, brightness, colour, display rotation.
+- Dim after a while, and turn the display off completely after a longer while
+  (default 30 minutes). The touch or turn that wakes it does nothing else.
 - Show, hide and reorder screens.
 - Jog speeds, knob direction, per-axis invert, haptics, battery indicator.
 - Everything is saved and survives a power cut.
@@ -169,28 +179,32 @@ the settings, except Status (always first) and Camera (always last).
 <td align="center" width="25%"><img src="docs/images/jog.png" width="200"><br><b>Jog</b><br><sub>Axis, step, turn</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/tools.png" width="200"><br><b>Tools</b><br><sub>Every tool change of the job</sub></td>
-<td align="center"><img src="docs/images/scaling.png" width="200"><br><b>Scaling</b><br><sub>Feed and spindle override</sub></td>
-<td align="center"><img src="docs/images/fans.png" width="200"><br><b>Fans</b><br><sub>Temperatures and fan speed</sub></td>
-<td align="center"><img src="docs/images/actions.png" width="200"><br><b>Actions</b><br><sub>Home, change, calibrate, go to</sub></td>
+<td align="center" width="25%"><img src="docs/images/tools.png" width="200"><br><b>Tools</b><br><sub>Every tool change of the job</sub></td>
+<td align="center" width="25%"><img src="docs/images/scaling.png" width="200"><br><b>Scaling</b><br><sub>Feed and spindle override</sub></td>
+<td align="center" width="25%"><img src="docs/images/vacuum.png" width="200"><br><b>Vacuum &amp; light</b><br><sub>Off, auto or power; light on/off</sub></td>
+<td align="center" width="25%"><img src="docs/images/fans.png" width="200"><br><b>Fans</b><br><sub>Temperatures and fan speed</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/goto.png" width="200"><br><b>Go to</b><br><sub>Clearance, origins, anchors</sub></td>
-<td align="center"><img src="docs/images/probing.png" width="200"><br><b>Probing</b><br><sub>Choose what to probe</sub></td>
-<td align="center"><img src="docs/images/probing-direction.png" width="200"><br><b>Probing: direction</b><br><sub>Which corner, side or axis</sub></td>
-<td align="center"><img src="docs/images/probing-values.png" width="200"><br><b>Probing: values</b><br><sub>Set, then hold to probe</sub></td>
+<td align="center" width="25%"><img src="docs/images/actions.png" width="200"><br><b>Actions</b><br><sub>Home, change, calibrate, go to</sub></td>
+<td align="center" width="25%"><img src="docs/images/goto.png" width="200"><br><b>Go to</b><br><sub>Clearance, origins, anchors</sub></td>
+<td align="center" width="25%"><img src="docs/images/probing.png" width="200"><br><b>Probing</b><br><sub>Z height first, then 3D cycles</sub></td>
+<td align="center" width="25%"><img src="docs/images/probing-z.png" width="200"><br><b>Probing: Z height</b><br><sub>3D or wired probe</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/camera.png" width="200"><br><b>Camera</b><br><sub>Live, zoom with the knob</sub></td>
-<td align="center"><img src="docs/images/tool-change.png" width="200"><br><b>Tool change</b><br><sub>Takes over the screen and buzzes</sub></td>
-<td align="center"><img src="docs/images/alarm.png" width="200"><br><b>Alarm</b><br><sub>Reason, unlock options</sub></td>
-<td align="center"><img src="docs/images/done.png" width="200"><br><b>Job complete</b><br><sub>With the total time</sub></td>
+<td align="center" width="25%"><img src="docs/images/probing-direction.png" width="200"><br><b>Probing: direction</b><br><sub>Which corner, side or axis</sub></td>
+<td align="center" width="25%"><img src="docs/images/probing-values.png" width="200"><br><b>Probing: values</b><br><sub>Set, then hold to probe</sub></td>
+<td align="center" width="25%"><img src="docs/images/camera.png" width="200"><br><b>Camera</b><br><sub>Live, zoom with the knob</sub></td>
+<td align="center" width="25%"><img src="docs/images/tool-change.png" width="200"><br><b>Tool change</b><br><sub>Takes over the screen and buzzes</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/settings.png" width="200"><br><b>Settings</b><br><sub>Hold any screen 5 s</sub></td>
-<td align="center"><img src="docs/images/screens.png" width="200"><br><b>Screens</b><br><sub>Show, hide, reorder</sub></td>
-<td align="center"><img src="docs/images/keyboard.png" width="200"><br><b>Keyboard</b><br><sub>For Wi-Fi passwords</sub></td>
-<td align="center"><img src="docs/images/battery.png" width="200"><br><b>Battery</b><br><sub>On the battery version</sub></td>
+<td align="center" width="25%"><img src="docs/images/alarm.png" width="200"><br><b>Alarm</b><br><sub>Reason, unlock options</sub></td>
+<td align="center" width="25%"><img src="docs/images/done.png" width="200"><br><b>Job complete</b><br><sub>With the total time</sub></td>
+<td align="center" width="25%"><img src="docs/images/settings.png" width="200"><br><b>Settings</b><br><sub>Hold any screen 5 s</sub></td>
+<td align="center" width="25%"><img src="docs/images/screens.png" width="200"><br><b>Screens</b><br><sub>Show, hide, reorder</sub></td>
+</tr>
+<tr>
+<td align="center" width="25%"><img src="docs/images/keyboard.png" width="200"><br><b>Keyboard</b><br><sub>For Wi-Fi passwords</sub></td>
+<td align="center" width="25%"><img src="docs/images/battery.png" width="200"><br><b>Battery</b><br><sub>On the battery version</sub></td>
 </tr>
 </table>
 
@@ -202,14 +216,16 @@ that runs on the knob.</sub>
 | | |
 |---|---|
 | **Everywhere** | Swipe left / right to change screens. Hold 5 s for settings. In settings: turn to scroll, tap to select, swipe right to go back. |
+| **Boot** | Shows *A Jog for Makera by chixxi* and the installed version. |
 | **Status** | While a job runs, the outer ring and left number are the whole job; the amber ring and right number are this tool's share, until the next tool change. |
 | **Job** | Tap the big button to pause (`suspend`), hold it to resume. *Feed hold* (`!`) is a tap, releasing it (`~`) a hold. *Stop* (`abort`) needs a 1.5 s hold. Without a job it says so. |
 | **Jog** | Tap an axis, tap a step, turn. Tap the number to switch between work and machine coordinates. Tap the axis again to release it. |
 | **Tools** | Turn to look through the job's tool changes, tap the middle to follow the machine again. |
 | **Scaling** | Tap a side, turn to set. A stop at 100 % (pause, then keep turning). On the right-hand side, here and on Fans, turning left is more: the arc runs that way. |
+| **Vacuum & light** | Tap the vacuum, then turn: all the way down is *Off*, one click up is *Auto* (on with the spindle, at the machine's vacuum power), further up sets the power by hand. The arc and number always show what the vacuum really does, in *Auto* too. Tap the light to switch it. |
 | **Fans** | Tap a side, turn to set. The machine also regulates its fans by temperature and may overrule you; the knob then shows *automatic*. |
 | **Actions** | Hold *Home* or *Calibrate*. Tap *Change*, turn to the tool, hold. Tap *Go to*, turn to the place, hold. Anything that moves the machine needs a hold, never just a tap. |
-| **Probing** | Turn to choose what to probe, tap. Turn to choose the direction, tap. Tap a value to edit it, turn, tap again. Values marked *Set* are required; optional ones can be turned down to *auto*. Hold to probe. |
+| **Probing** | *Z height* (first) needs no values: pick *Here* or *Work origin* and hold; it works with the 3D probe or the wired probe. For the rest: turn to choose what to probe, tap. Turn to choose the direction, tap. Tap a value to edit it, turn, tap again. Values marked *Set* are required; optional ones can be turned down to *auto*. Hold to probe. |
 | **Camera** | Turn to zoom, drag to look around, tap to reset. |
 
 ---
@@ -230,6 +246,9 @@ Worth knowing in the settings:
 
 - **Jog → Invert X / Y / Z / A** turns a single axis around. *Reverse knob* turns the
   knob around everywhere.
+- **Display → Turn off after** (default 30 minutes) switches the screen off completely
+  after *Dim after* has dimmed it. Any touch or turn wakes it, and does nothing else;
+  no jog axis is still chosen. *Never* keeps it dimmed only.
 - **Display → Rotation** turns the picture in quarter turns, for when the cable has to
   come out another side.
 - **Display → Battery**: *Auto* (default) shows the battery once the knob has run on
@@ -380,7 +399,8 @@ esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX write-flash 0 backup/factory_
 - Everything that moves the machine (home, tool change, go to, probing, *Unlock & Move*,
   continuing after a tool change) needs a **hold**, never a tap. It is sent once, and only
   if a fresh status read shows the machine in the expected state.
-- Probing is locked during a job and needs the 3D probe in the spindle.
+- Probing is locked during a job. Z height needs the 3D or the wired probe in the
+  spindle, all other cycles the 3D probe.
 - While an axis is selected the knob holds the machine's console connection, so another
   controller may be unable to connect at that moment.
 
@@ -403,7 +423,9 @@ Controller does, and polls its status several times a second.
 | Feed / spindle override | `$F S` / `$O S` on Community 2.1+, `M220` / `M223` otherwise |
 | Fans | `M811`/`M812` (spindle), `M801`/`M802` (power unit), read with `diagnose` |
 | Go to | `M496.1` … `M496.5` |
-| Probing | `M460`…`M469`, `M491`, as sent by the Community Controller |
+| Probing | `M495 X Y O0 F0` (Z height), `M460`…`M469`, `M491`, as sent by the Community Controller |
+| Vacuum | `M851 S<power>` / `M852`; automatic `M331.3` / `M332.3` (Community 2.2+) or `M331` / `M332`; read with `diagnose` |
+| Light | `M821` / `M822` |
 
 The machine does not report its tool list, so the knob reads the job file (the newest
 file while idle, or the running one at a pause or tool change). It never reads files

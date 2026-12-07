@@ -8,7 +8,7 @@ use crate::keyboard::Keyboard;
 use crate::machine::{Cmd, Target, DEFAULT_PORT};
 use crate::math::*;
 use crate::raster::{Align, Painter};
-use crate::settings::{Settings, ACTIONS, CAMERA, FANS, JOBS, JOG, PAGES, PAGE_NAMES, PROBE, SCALING, STATUS, TOOLS};
+use crate::settings::{Settings, ACTIONS, CAMERA, FANS, JOBS, JOG, PAGES, PAGE_NAMES, PROBE, SCALING, STATUS, TOOLS, VACUUM};
 use crate::theme::*;
 use crate::tz;
 
@@ -164,6 +164,7 @@ fn page_look(p: usize) -> (Icon, Rgb) {
         SCALING => (Icon::Gauge, AXIS[3].accent),
         JOBS => (Icon::Pause, OK),
         PROBE => (Icon::Probe, AXIS[2].accent),
+        VACUUM => (Icon::Air, AXIS[1].accent),
         _ => (Icon::Camera, AXIS[3].accent),
     }
 }
@@ -178,6 +179,8 @@ fn dim_label(s: u16) -> String {
         0 => "Never".into(),
         s if s < 60 => format!("{s} seconds"),
         60 => "1 minute".into(),
+        3600 => "1 hour".into(),
+        s if s > 3600 && s % 3600 == 0 => format!("{} hours", s / 3600),
         s => format!("{} minutes", s / 60),
     }
 }
@@ -288,7 +291,7 @@ impl Menu {
             Screen::Machine => env.machine.found.len().max(1) + 1 + usize::from(s.machine.is_some()),
             Screen::Time => 2,
             Screen::Zones => tz::ZONES.len(),
-            Screen::Display => 5,
+            Screen::Display => 6,
             Screen::Jog => 10,
             Screen::Screens => PAGES,
             Screen::About => 8,
@@ -363,6 +366,7 @@ impl Menu {
             }
             (Screen::Display, 0) => Row::new(I::Sun, "Brightness", format!("{} %", s.brightness), Tail::Chevron).tint(Rgb::hex(0xffe066)),
             (Screen::Display, 1) => Row::new(I::Moon, "Dim after", dim_label(s.dim_after), Tail::None).tint(Rgb::hex(0x8fa8ff)),
+            (Screen::Display, 2) => Row::new(I::Power, "Turn off after", dim_label(s.off_after), Tail::None).tint(Rgb::hex(0xb98cff)),
             (Screen::Display, 4) => Row::new(I::Battery, "Battery", ["Auto", "Always shown", "Hidden"][s.battery.min(2) as usize], Tail::None).tint(OK),
             (Screen::Display, 3) => Row::new(I::Refresh, "Rotation", format!("{}°", s.rotation as u32 * 90), Tail::None).tint(AXIS[1].accent),
             (Screen::Display, _) => {
@@ -479,6 +483,12 @@ impl Menu {
                 let o = [0u16, 30, 60, 300, 900, 1800];
                 let k = o.iter().position(|v| *v == c.s.dim_after).unwrap_or(0);
                 c.s.dim_after = o[(k + 1) % o.len()];
+                self.changed(c);
+            }
+            (Screen::Display, 2) => {
+                let o = [0u16, 300, 600, 900, 1800, 3600, 7200];
+                let k = o.iter().position(|v| *v == c.s.off_after).unwrap_or(0);
+                c.s.off_after = o[(k + 1) % o.len()];
                 self.changed(c);
             }
             (Screen::Display, 4) => {

@@ -123,6 +123,10 @@ pub struct Status {
     pub model: i32,
     /// Spindle and power unit, °C
     pub temps: [Option<f32>; 2],
+    /// Automatic vacuum with the spindle (`M331`), the S field's fourth value
+    pub vac_mode: bool,
+    /// Automatic external output with the spindle (`M331.3`, Community 2.2+)
+    pub ext_mode: Option<bool>,
 }
 
 impl Status {
@@ -172,6 +176,13 @@ pub fn parse_status(text: &str) -> Option<Status> {
                     9.. => [t(4), t(5)],
                     _ => [None, None],
                 };
+                s.vac_mode = n > 3 && get(3) != 0.0;
+                // As the Community Controller reads it
+                s.ext_mode = match n {
+                    10.. => Some(get(8) != 0.0),
+                    8 | 9 => Some(get(n - 1) != 0.0),
+                    _ => None,
+                };
             }
             "L" => s.laser = get(0) != 0.0,
             "T" => {
@@ -220,6 +231,60 @@ pub fn parse_fans(text: &str) -> Option<[u8; 2]> {
         Some(if on != 0.0 { p.clamp(0.0, 100.0) as u8 } else { 0 })
     };
     Some([get("F:")?, get("V:")?])
+}
+
+/// Light and external output (vacuum) from the `diagnose` report:
+/// `|G:light,beep,extin,extout,extout power`.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Extras {
+    pub light: bool,
+    /// Power of the external output in percent, 0 when off; None if not reported
+    pub vac: Option<u8>,
+}
+pub fn parse_extras(text: &str) -> Option<Extras> {
+    let a = text.rfind('{')?;
+    let e = a + text[a..].find('}')?;
+    let g = text[a + 1..e].split('|').find_map(|p| p.strip_prefix("G:"))?;
+    let v: Vec<f32> = g.split(',').map(|x| x.trim().parse().unwrap_or(0.0)).collect();
+    let vac = (v.len() >= 5).then(|| if v[3] != 0.0 { v[4].clamp(0.0, 100.0) as u8 } else { 0 });
+    Some(Extras { light: v.first().is_some_and(|l| *l != 0.0), vac })
+}
+
+/// What the vacuum (the external output) should do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vac {
+    Off,
+    /// On with the spindle, at the firmware's vacuum power
+    Auto,
+    Level(u8),
+}
+/// Community 2.2 brought `M331.3`; Makera's firmware runs the Z1's external
+/// output from `M331`.
+pub fn vac_auto_supported(fw: Fw, version: &str) -> bool {
+    fw == Fw::Stock || !["0.", "1.", "2.0.", "2.1."].iter().any(|o| version.starts_with(o))
+}
+/// Whether automatic vacuum is on, as this firmware reports it.
+pub fn vac_auto(fw: Fw, s: &Status) -> Option<bool> {
+    match fw {
+        Fw::Community => s.ext_mode,
+        Fw::Stock => Some(s.vac_mode),
+    }
+}
+pub fn vac_lines(v: Vac, fw: Fw) -> Vec<String> {
+    let (on, off) = match fw {
+        Fw::Community => ("M331.3", "M332.3"),
+        Fw::Stock => ("M331", "M332"),
+    };
+    match v {
+        Vac::Off => vec![off.into(), "M852".into()],
+        Vac::Level(0) => vec![off.into(), "M852".into()],
+        Vac::Level(p) => vec![off.into(), format!("M851 S{}", p.min(100))],
+        // Off by hand first, so it follows the spindle from now on.
+        Vac::Auto => vec!["M852".into(), on.into()],
+    }
+}
+pub fn light_line(on: bool) -> &'static str {
+    if on { "M821" } else { "M822" }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -385,6 +450,8 @@ pub struct View {
     /// Spindle fan, power fan, in percent
     pub fans: Option<[u8; 2]>,
     pub fans_at: Option<Instant>,
+    /// Light and vacuum, read with the fans
+    pub extras: Option<Extras>,
     pub op: Cont,
     pub op_seq: u32,
 }
@@ -562,7 +629,7 @@ impl Op {
             Op::Calibrate if s.tool < 0 => Some("No tool in the spindle"),
             Op::Change(t) if *t == s.tool => Some("Already in the spindle"),
             Op::Change(t) if !(0..=999).contains(t) && !is_3d_probe(*t) => Some("No such tool"),
-            Op::Probe(_) if !is_3d_probe(s.tool) => Some("3D probe not in the spindle"),
+            Op::Probe(l) if !probe_fits(l, s.tool) => Some("3D probe not in the spindle"),
             // Distances are millimetres.
             Op::Probe(_) if s.inch => Some(Lock::Inch.text()),
             Op::Probe(l) if !is_probe_line(l) => Some("Not a probing command"),
@@ -573,7 +640,17 @@ impl Op {
 /// One `M460`…`M469` line and nothing else.
 pub fn is_probe_line(l: &str) -> bool {
     let ok = l.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b' '));
-    ok && l.starts_with("M46") && l.as_bytes().get(3).is_some_and(|c| c.is_ascii_digit())
+    ok && (is_z_probe_line(l) || l.starts_with("M46") && l.as_bytes().get(3).is_some_and(|c| c.is_ascii_digit()))
+}
+/// The firmware's own Z probe (`M495 … O`): works with the wired probe too.
+/// Exactly `M495 X.. Y.. O.. F..`: nothing that levels or scans margins.
+pub fn is_z_probe_line(l: &str) -> bool {
+    let w: Vec<&str> = l.split(' ').collect();
+    w.len() == 5 && w[0] == "M495" && w[1..].iter().zip(['X', 'Y', 'O', 'F']).all(|(t, c)| t.starts_with(c) && t.len() > 1)
+}
+/// The probe a probing line needs is in the spindle.
+pub fn probe_fits(l: &str, tool: i32) -> bool {
+    is_3d_probe(tool) || (tool == 0 && is_z_probe_line(l))
 }
 /// Up to three decimals, without the slow float formatter.
 pub fn num3(v: f32) -> String {
@@ -674,6 +751,10 @@ pub enum Cmd {
     Operate(Op),
     /// Keep reading the fan speeds (the fan screen is showing)
     WatchFans(bool),
+    /// Keep reading light and vacuum (their screen is showing)
+    WatchExtras(bool),
+    Vacuum(Vac),
+    Light(bool),
     /// Poll a little faster (the scaling screen is showing)
     Brisk(bool),
     Scale { spindle: bool, percent: u8 },
@@ -931,6 +1012,10 @@ pub struct Client {
     op_seq: u32,
     op_req: Option<(Op, Instant)>,
     want_fans: bool,
+    want_extras: bool,
+    vac_req: Option<(Vac, Instant)>,
+    light_req: Option<(bool, Instant)>,
+    extras: Option<Extras>,
     fan_req: [Option<(u8, Instant)>; 2],
     scale_req: [Option<(u8, Instant)>; 2],
     brisk: bool,
@@ -1010,6 +1095,10 @@ impl Client {
             op_req: None,
             want_fans: false,
             fan_req: [None; 2],
+            want_extras: false,
+            vac_req: None,
+            light_req: None,
+            extras: None,
             scale_req: [None; 2],
             brisk: false,
             fans: None,
@@ -1068,6 +1157,7 @@ impl Client {
                     self.scale_req = [None; 2];
                     self.fans = None;
                     self.fans_at = None;
+                    self.extras = None;
                     self.file = None;
                     self.listing.clear();
                     self.listed_at = None;
@@ -1103,6 +1193,21 @@ impl Client {
                     self.asked_fans = None;
                     self.next_poll = Instant::now();
                 }
+            }
+            Cmd::WatchExtras(v) => {
+                self.want_extras = v;
+                if v {
+                    self.asked_fans = None;
+                    self.next_poll = Instant::now();
+                }
+            }
+            Cmd::Vacuum(v) => {
+                self.vac_req = Some((v, Instant::now()));
+                self.next_poll = Instant::now();
+            }
+            Cmd::Light(on) => {
+                self.light_req = Some((on, Instant::now()));
+                self.next_poll = Instant::now();
             }
             Cmd::Fan { fan, percent } if fan < 2 => {
                 self.fan_req[fan] = Some((percent.min(100), Instant::now()));
@@ -1454,6 +1559,29 @@ impl Client {
                 self.asked_fans = None;
             }
         }
+        if let Some((v, at)) = self.vac_req {
+            if now - at > Duration::from_secs(4) || fans_locked(&self.status).is_some() {
+                self.vac_req = None;
+            } else if let (Some(s), Some(fw)) = (&mut self.sess, self.fw) {
+                for line in vac_lines(v, fw) {
+                    log::info!("send {line}");
+                    s.line(&line)?;
+                }
+                self.vac_req = None;
+                self.asked_fans = None;
+            }
+        }
+        if let Some((on, at)) = self.light_req {
+            if now - at > Duration::from_secs(4) || fans_locked(&self.status).is_some() {
+                self.light_req = None;
+            } else if let Some(s) = &mut self.sess {
+                let line = light_line(on);
+                log::info!("send {line}");
+                s.line(line)?;
+                self.light_req = None;
+                self.asked_fans = None;
+            }
+        }
         for i in 0..2 {
             let Some((p, at)) = self.scale_req[i] else { continue };
             if now - at > Duration::from_secs(4) || fans_locked(&self.status).is_some() {
@@ -1520,7 +1648,7 @@ impl Client {
                 return true;
             }
         }
-        if self.want_fans && self.asked_fans.map_or(true, |t| now - t > Duration::from_millis(1800)) {
+        if (self.want_fans || self.want_extras) && self.asked_fans.map_or(true, |t| now - t > Duration::from_millis(1800)) {
             self.asked_fans = Some(now);
             s.info.clear();
             s.diag.clear();
@@ -1607,6 +1735,11 @@ impl Client {
             Some(Xfer::Version(t)) => Ok(s.version.is_none() && now - *t < Duration::from_millis(900)),
             Some(Xfer::Fans(t)) => {
                 if let Some(f) = parse_fans(&s.diag).or_else(|| parse_fans(&s.info)) {
+                    let x = parse_extras(&s.diag).or_else(|| parse_extras(&s.info));
+                    if x.is_some() && self.extras != x {
+                        log::info!("extras {x:?} vacuum auto {:?}", self.fw.and_then(|fw| vac_auto(fw, &self.status)));
+                    }
+                    self.extras = x.or(self.extras);
                     if self.fans != Some(f) {
                         log::info!("fans spindle {} % power {} %, temperatures {:?}", f[0], f[1], self.status.temps);
                     }
@@ -1800,7 +1933,7 @@ impl Client {
         if v.link != link || v.status != self.status || v.at != self.status_at || v.own_motion != own
             || v.live != live || v.found != found || v.jog_dropped != self.dropped || v.target != self.target
             || v.rates != self.rates || v.file != self.file || v.reading != reading || v.cont != self.cont
-            || v.fans != self.fans || v.fans_at != self.fans_at || v.op != self.op || v.op_seq != self.op_seq
+            || v.fans != self.fans || v.fans_at != self.fans_at || v.extras != self.extras || v.op != self.op || v.op_seq != self.op_seq
             || v.cont_seq != self.cont_seq || v.fw != self.fw || v.version != self.version || v.index.as_ref().map(Arc::as_ptr) != index.as_ref().map(Arc::as_ptr)
         {
             let seq = v.seq.wrapping_add(1);
@@ -1820,6 +1953,7 @@ impl Client {
                 version: self.version.clone(),
                 fans: self.fans,
                 fans_at: self.fans_at,
+                extras: self.extras,
                 op: self.op,
                 op_seq: self.op_seq,
             };

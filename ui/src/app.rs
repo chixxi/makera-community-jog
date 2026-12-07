@@ -15,7 +15,8 @@ use crate::raster::{Align, Painter};
 use crate::jobctl::Jobs;
 use crate::probe::Probing;
 use crate::scaling::Scaling;
-pub use crate::settings::{ACTIONS, CAMERA, FANS, JOBS, JOG, PAGES, PROBE, SCALING, STATUS, TOOLS};
+use crate::vacuum::Vacuum;
+pub use crate::settings::{ACTIONS, CAMERA, FANS, JOBS, JOG, PAGES, PROBE, SCALING, STATUS, TOOLS, VACUUM};
 use crate::settings::{Settings, Slots};
 use crate::status::Status;
 use crate::theme::*;
@@ -25,7 +26,8 @@ use std::time::Instant;
 
 pub const HOLD_SECS: f32 = 5.0;
 const HOLD_SHOW: f32 = 0.45;
-const BOOT_SECS: f32 = 4.7;
+/// One second longer than the animation needs, so the text can be read.
+const BOOT_SECS: f32 = 5.7;
 /// Shown on the boot screen and in Settings → About.
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
@@ -144,6 +146,8 @@ pub struct App {
     backlight: Spring,
     sent_bl: f32,
     asleep: bool,
+    /// The display is off altogether (after `off_after`)
+    off: bool,
     // Orb choreography
     pal: Palette,
     level: Spring,
@@ -154,7 +158,7 @@ pub struct App {
     slosh: Spring,
     dim: Spring,
     fluid: Fluid,
-    lag: [f32; 7],
+    lag: [f32; 8],
     /// Rotation on the glass, and how far the picture has folded away to change it
     rot: u8,
     fold: f32,
@@ -168,6 +172,7 @@ pub struct App {
     pub viewer: Viewer,
     pub fans: Fans,
     pub scaling: Scaling,
+    pub vacuum: Vacuum,
     pub actions: Actions,
     pub jobs: Jobs,
     pub probing: Probing,
@@ -194,6 +199,7 @@ impl App {
             backlight: Spring::new(0.0, 1.6, 1.0),
             sent_bl: -1.0,
             asleep: false,
+            off: false,
             pal: THEMES[0].1,
             level: Spring::new(10.0, 0.55, 0.75),
             amp: Spring::new(16.0, 0.6, 0.9),
@@ -203,7 +209,7 @@ impl App {
             slosh: Spring::new(0.0, 0.85, 0.20),
             dim: Spring::new(1.0, 1.4, 1.0),
             fluid: Fluid::new(),
-            lag: [0.0; 7],
+            lag: [0.0; 8],
             rot: 0,
             fold: 0.0,
             speed: 1.0,
@@ -216,6 +222,7 @@ impl App {
             viewer: Viewer::new(),
             fans: Fans::new(),
             scaling: Scaling::new(),
+            vacuum: Vacuum::new(),
             actions: Actions::new(),
             jobs: Jobs::new(),
             probing: Probing::new(),
@@ -257,8 +264,13 @@ impl App {
     }
     /// Only the camera picture is changing. The caller may halve the frame rate
     /// and leave the time to the decoder.
+    /// The backlight is off: nothing on screen needs drawing smoothly.
+    pub fn dark(&self) -> bool {
+        self.off && self.sent_bl == 0.0
+    }
     pub fn relaxed(&self) -> bool {
-        self.mode == Mode::Main
+        self.dark()
+            || self.mode == Mode::Main
             && self.page == CAMERA
             && self.viewer.wanted
             && !self.viewer.busy()
@@ -294,6 +306,7 @@ impl App {
         self.burst = 1.0;
         self.fans.leave();
         self.scaling.leave();
+        self.vacuum.leave();
         self.actions.leave();
         self.jobs.leave();
         self.probing.leave();
@@ -314,7 +327,22 @@ impl App {
     /// Returns true when the event should not reach the UI.
     fn wake(&mut self) -> bool {
         self.idle_for = 0.0;
+        self.off = false;
         std::mem::replace(&mut self.asleep, false)
+    }
+    /// Dimmed or off: whatever was armed or being set is let go.
+    fn fall_asleep(&mut self) {
+        if self.asleep {
+            return;
+        }
+        self.asleep = true;
+        self.fans.leave();
+        self.scaling.leave();
+        self.vacuum.leave();
+        self.actions.leave();
+        self.jobs.leave();
+        self.probing.leave();
+        self.disarm();
     }
 
     pub fn input(&mut self, i: Input, env: &Env, now: Instant) {
@@ -348,7 +376,7 @@ impl App {
         }
         self.touch.consumed |= self.touch.down;
         let mut stir = 1.0;
-        let App { settings, out, menu, jog, tools, viewer, fans, scaling, actions, jobs, probing, t, .. } = self;
+        let App { settings, out, menu, jog, tools, viewer, fans, scaling, vacuum, actions, jobs, probing, t, .. } = self;
         let mut c = Ctx { s: settings, env, out, now, time: *t };
         match self.mode {
             Mode::Boot => {}
@@ -363,6 +391,7 @@ impl App {
             Mode::Main if self.page == CAMERA => viewer.knob(n, &mut c),
             Mode::Main if self.page == FANS => fans.knob(n, &mut c),
             Mode::Main if self.page == SCALING => scaling.knob(n, &mut c),
+            Mode::Main if self.page == VACUUM => vacuum.knob(n, &mut c),
             Mode::Main if self.page == ACTIONS => actions.knob(n, &mut c),
             Mode::Main if self.page == PROBE => probing.knob(n, &mut c),
             Mode::Main if self.page == JOBS => {
@@ -502,7 +531,7 @@ impl App {
                 }
             }
             Mode::Main if tt.drag == Drag::None && tt.t < 0.7 => {
-                let App { settings, out, jog, tools, viewer, alerts, fans, scaling, actions, jobs, probing, t, page, .. } = self;
+                let App { settings, out, jog, tools, viewer, alerts, fans, scaling, vacuum, actions, jobs, probing, t, page, .. } = self;
                 let mut c = Ctx { s: settings, env, out, now, time: *t };
                 match *page {
                     JOG => jog.tap(tt.x, tt.y, &mut c),
@@ -510,6 +539,7 @@ impl App {
                     CAMERA => viewer.tap(&mut c),
                     FANS => fans.tap(tt.x, tt.y, &mut c),
                     SCALING => scaling.tap(tt.x, tt.y, &mut c),
+                    VACUUM => vacuum.tap(tt.x, tt.y, &mut c),
                     JOBS => jobs.tap(tt.x, tt.y, &mut c),
                     PROBE => probing.tap(tt.x, tt.y, &mut c),
                     ACTIONS => actions.tap(tt.x, tt.y, &mut c),
@@ -536,6 +566,7 @@ impl App {
         }
         self.fans.leave();
         self.scaling.leave();
+        self.vacuum.leave();
         self.actions.leave();
         self.jobs.leave();
         self.probing.leave();
@@ -587,25 +618,34 @@ impl App {
         }
         if self.alerts.fresh() && self.asleep {
             self.asleep = false;
+            self.off = false;
         }
         if env.machine.job_active() || self.alerts.fresh() || self.mode == Mode::Boot {
             // Keep the progress visible while cutting.
             self.idle_for = 0.0;
         }
         let limit = self.settings.dim_after as f32;
-        if limit > 0.0 && self.idle_for > limit && !self.asleep {
-            self.asleep = true;
-            self.fans.leave();
-            self.scaling.leave();
-            self.actions.leave();
-            self.jobs.leave();
-            self.probing.leave();
-            self.disarm();
+        if limit > 0.0 && self.idle_for > limit {
+            self.fall_asleep();
+        }
+        let off = self.settings.off_after as f32;
+        if off > 0.0 && self.idle_for > off && !self.off {
+            self.fall_asleep();
+            self.off = true;
         }
         let full = self.settings.brightness as f32 / 100.0;
-        self.backlight.to = if self.asleep { (full * 0.12).max(0.02) } else { full };
+        self.backlight.to = if self.off {
+            0.0
+        } else if self.asleep {
+            (full * 0.12).max(0.02)
+        } else {
+            full
+        };
         self.backlight.step(dt);
-        let bl = self.backlight.x.clamp(0.0, 1.0);
+        let mut bl = self.backlight.x.clamp(0.0, 1.0);
+        if self.off && bl < 0.004 {
+            bl = 0.0;
+        }
         if (bl - self.sent_bl).abs() > 0.004 || (bl == self.backlight.to && self.sent_bl != bl) {
             self.sent_bl = bl;
             self.out.push(Action::Backlight(bl));
@@ -633,16 +673,17 @@ impl App {
         let cam = self.mode == Mode::Main && !self.asleep && self.pan.x.max(self.pan.to) > self.slots().of(CAMERA) - 0.6;
         let fans_near = self.mode == Mode::Main && !self.asleep && self.page == FANS;
         let scale_near = self.mode == Mode::Main && !self.asleep && self.page == SCALING;
+        let vac_near = self.mode == Mode::Main && !self.asleep && self.page == VACUUM;
         let ctl = |p: usize| self.mode == Mode::Main && self.page == p && self.alerts.active.is_none();
         let (job_near, probe_near) = (ctl(JOBS), ctl(PROBE));
         let acting = self.mode == Mode::Main && self.page == ACTIONS && self.alerts.active.is_none();
         {
-            let App { settings, out, status, jog, menu, tools, viewer, fans, scaling, actions, jobs, probing, alerts, t, mode, lag, pan, .. } = self;
+            let App { settings, out, status, jog, menu, tools, viewer, fans, scaling, vacuum, actions, jobs, probing, alerts, t, mode, lag, pan, .. } = self;
             let mut c = Ctx { s: settings, env, out, now, time: *t };
             jog.update(dt, visible, &mut c);
             viewer.update(dt, cam, &mut c);
             // Screens out of sight only need to keep up now and then.
-            for (i, page) in [STATUS, TOOLS, FANS, ACTIONS, SCALING, JOBS, PROBE].into_iter().enumerate() {
+            for (i, page) in [STATUS, TOOLS, FANS, ACTIONS, SCALING, JOBS, PROBE, VACUUM].into_iter().enumerate() {
                 let off = c.s.slots().of(page);
                 lag[i] += dt;
                 let seen = (off - pan.x).abs() < 1.0 || (off - pan.to).abs() < 1.0;
@@ -657,6 +698,7 @@ impl App {
                     SCALING => scaling.update(dt, scale_near, &mut c),
                     JOBS => jobs.update(dt, job_near, &mut c),
                     PROBE => probing.update(dt, probe_near, &mut c),
+                    VACUUM => vacuum.update(dt, vac_near, &mut c),
                     _ => actions.update(dt, acting, &mut c),
                 }
             }
@@ -736,6 +778,14 @@ impl App {
                     power = 0.62 + 0.2 * f;
                     speed = 0.8 + 1.8 * f * self.fans.speed();
                 }
+                VACUUM => {
+                    let f = self.vacuum.focus();
+                    pal = pal.mix(&self.vacuum.palette(), 0.35 + 0.65 * f);
+                    level = lerp(116.0, self.vacuum.level(), f);
+                    amp = 11.0 + 5.0 * f;
+                    power = 0.62 + 0.2 * f;
+                    speed = 0.8 + 2.2 * f * self.vacuum.power();
+                }
                 SCALING => {
                     let f = self.scaling.focus();
                     pal = pal.mix(&self.scaling.palette(), 0.25 + 0.75 * f);
@@ -809,8 +859,8 @@ impl App {
         if self.mode == Mode::Boot {
             let t = self.mode_t;
             pal = THEMES[self.settings.theme as usize % THEMES.len()].1;
-            radius = if t < 0.55 { 2.0 } else { pick(t < 3.55, 66.0, 176.5) };
-            oy = pick((1.9..3.55).contains(&t), 152.0, 180.0);
+            radius = if t < 0.55 { 2.0 } else { pick(t < 4.55, 66.0, 176.5) };
+            oy = pick((1.9..4.55).contains(&t), 152.0, 180.0);
             level = lerp(60.0, -6.0, out5(ramp(t, 0.6, 2.2)));
             amp = 30.0 - 10.0 * ramp(t, 1.0, 2.5);
             power = 1.15 * ramp(t, 0.5, 1.1);
@@ -908,6 +958,7 @@ impl App {
                     TOOLS => self.tools.draw(p, env, self.pal.accent, self.intro),
                     FANS => self.fans.draw(p, env, self.intro),
                     SCALING => self.scaling.draw(p, env, self.intro),
+                    VACUUM => self.vacuum.draw(p, env, self.intro),
                     ACTIONS => self.actions.draw(p, env, self.intro, time),
                     JOBS => self.jobs.draw(p, env, self.intro, time),
                     PROBE => self.probing.draw(p, env, &self.settings, self.intro),
@@ -982,7 +1033,7 @@ impl App {
             }
         }
         // Planet dial: ticks unfurl around the sphere.
-        let out = out5(ramp(t, 3.45, 4.15));
+        let out = out5(ramp(t, 4.45, 5.15));
         let cy = self.orb_y.x;
         for i in 0..72 {
             let f = i as f32 / 72.0;
@@ -1013,7 +1064,7 @@ impl App {
             let adv = f.glyph(f.glyph_or_box(c)).adv * k0;
             let d = i as f32 * 0.07;
             let e = out5(ramp(t, 1.75 + d, 2.5 + d));
-            let q = ramp(t, 3.3 + d * 0.4, 3.65 + d * 0.4);
+            let q = ramp(t, 4.3 + d * 0.4, 4.65 + d * 0.4);
             p.big_char(Face::Display, x + adv / 2.0 + (1.0 - e) * 10.0, 282.0 + 14.0 * (1.0 - e) - 14.0 * q * q, size,
                 8.0 * (1.0 - e) + 8.0 * q, INK, e * (1.0 - q), c);
             x += adv + track;
@@ -1023,7 +1074,7 @@ impl App {
             [(Face::Body, 307.0, MUTE, 0.95, "for Makera"), (Face::Caption, 324.0, MUTE, 0.75, "by chixxi"), (Face::Caption, 340.0, FAINT, 0.75, VERSION)];
         for (i, (face, y, c, a, txt)) in lines.into_iter().enumerate() {
             let d = i as f32 * 0.18;
-            let e = out5(ramp(t, 2.2 + d, 2.9 + d)) * (1.0 - ramp(t, 3.25 + d * 0.3, 3.55 + d * 0.3));
+            let e = out5(ramp(t, 2.2 + d, 2.9 + d)) * (1.0 - ramp(t, 4.25 + d * 0.3, 4.55 + d * 0.3));
             p.text(face, 180.0, y + 6.0 * (1.0 - e), Align::Center, c, e * a, txt);
         }
     }

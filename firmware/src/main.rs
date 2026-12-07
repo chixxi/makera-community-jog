@@ -538,12 +538,12 @@ fn bench(app: &mut App, env: &mut Env, now: &Instant, t: i64) {
         });
     }
     let st = "<Idle|MPos:0,0,0,0|WPos:1,2,3,4|F:900.0,1000.0,80.0|S:9000.0,12000.0,90.0,0,33.4,41.8,0,0,0|T:999990,0,-1>";
-    env.machine = machine::View { link: machine::Link::Online, fw: Some(machine::Fw::Community), status: machine::parse_status(st).unwrap(), at: Some(*now), live: true, fans: Some([60, 35]), ..Default::default() };
+    env.machine = machine::View { link: machine::Link::Online, fw: Some(machine::Fw::Community), status: machine::parse_status(st).unwrap(), at: Some(*now), live: true, fans: Some([60, 35]), extras: Some(machine::Extras { light: true, vac: Some(70) }), ..Default::default() };
     env.wifi.state = WifiState::Up;
     env.time = Some(LocalTime { h: 13, m: 48, s: (t as f32 / 1e6) % 60.0, wday: 2, day: 1, mon: 11 });
     app.skip_boot();
     use knob_ui::app::*;
-    const TOUR: [usize; 8] = [STATUS, JOBS, FANS, FANS, PROBE, PROBE, ACTIONS, SCALING];
+    const TOUR: [usize; 10] = [STATUS, JOBS, FANS, FANS, PROBE, PROBE, ACTIONS, SCALING, VACUUM, VACUUM];
     let step = (t / 6_000_000) as usize % TOUR.len();
     static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(99);
     if LAST.swap(step, std::sync::atomic::Ordering::Relaxed) != step {
@@ -560,6 +560,11 @@ fn bench(app: &mut App, env: &mut Env, now: &Instant, t: i64) {
             }
         }
         if step == 3 {
+            for d in [true, false] {
+                app.input(Input::Touch { down: d, x: 108.0, y: 190.0 }, env, *now);
+            }
+        }
+        if step == 9 {
             for d in [true, false] {
                 app.input(Input::Touch { down: d, x: 108.0, y: 190.0 }, env, *now);
             }

@@ -6,7 +6,7 @@ use crate::raster::Painter;
 pub enum Icon {
     None, Wifi, Mill, Clock, Sun, Move, Info, Lock, Check, Back, Close, Plus, Refresh, Trash,
     Delete, Shift, Power, Globe, Palette, Moon, Knob, Pulse, Link, Alert, Timer, Pause, Stop, Camera,
-    Fan, Home, Layers, Flip, Tool, Gauge, Probe, Battery,
+    Fan, Home, Layers, Flip, Tool, Gauge, Probe, Battery, Air,
 }
 
 /// `s` is the half-extent in px.
@@ -21,6 +21,13 @@ pub fn icon(p: &mut Painter, k: Icon, x: f32, y: f32, s: f32, c: Rgb, a: f32) {
     let dot = |p: &mut Painter, cx: f32, cy: f32, r: f32| p.circle(x + cx * s, y + cy * s, r * s, c, a);
     match k {
         Icon::None => {}
+        Icon::Air => {
+            // A swirl drawn in to the middle
+            arc(p, 0.0, 0.0, 0.95, 0.05, 0.55);
+            arc(p, 0.0, 0.0, 0.62, 0.55, 0.55);
+            arc(p, 0.0, 0.0, 0.3, 0.1, 0.6);
+            dot(p, 0.0, 0.0, 0.12);
+        }
         Icon::Wifi => {
             dot(p, 0.0, 0.62, 0.15);
             for r in [0.55, 0.98, 1.42] {

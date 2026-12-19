@@ -156,7 +156,8 @@ Nothing has to be soldered or opened.
 - The machine's camera live on the round screen, zoom with the knob, drag to look around.
 
 **Settings** (hold the screen for 5 seconds)
-- Wi-Fi with an on-screen keyboard, automatic machine discovery or manual IP.
+- Wi-Fi with an on-screen keyboard, automatic machine discovery or manual IP, and a
+  machine name that follows the machine when its address or name changes.
 - Time zone and 24-hour clock, brightness, colour, display rotation.
 - Dim after a while, and turn the display off completely after a longer while
   (default 30 minutes). The touch or turn that wakes it does nothing else.
@@ -237,7 +238,7 @@ that runs on the knob.</sub>
 2. On the knob, hold the screen for 5 seconds to open **Settings**.
 3. **Wi-Fi**: pick your network and type the password with the knob and the keyboard.
 4. **Machine**: the knob looks for Makera machines on the network. Pick yours, or enter
-   its IP address.
+   its IP address. It takes the name the machine announces; change it under **Name**.
 5. **Time → Time zone**.
 6. Swipe right to go back. The status screen should show your machine's name with a green
    dot.
@@ -290,13 +291,13 @@ No Rust or toolchain needed, only Python's `esptool`. Works on macOS, Linux and 
 5. **First install** (erases the knob's settings):
 
    ```bash
-   esptool --chip esp32s3 --port PORT write-flash 0x0 a-jog-v0.2.0-alpha-full.bin
+   esptool --chip esp32s3 --port PORT write-flash 0x0 a-jog-v0.3.0-alpha-full.bin
    ```
 
    **Updating** a knob that already runs A Jog (keeps Wi-Fi and all settings):
 
    ```bash
-   esptool --chip esp32s3 --port PORT write-flash 0x20000 a-jog-v0.2.0-alpha-update.bin
+   esptool --chip esp32s3 --port PORT write-flash 0x20000 a-jog-v0.3.0-alpha-update.bin
    ```
 
 6. The knob restarts and shows *A Jog* with the version. Continue with
@@ -412,6 +413,18 @@ Again: **this is not an emergency stop.**
 
 The knob connects to the machine's TCP console (port 2222), like the Carvera
 Controller does, and polls its status several times a second.
+
+The machine announces itself about once a second by UDP broadcast (port 3333) with its
+name and address. The knob uses that to list machines, to see when another program has
+the console, and to follow its machine: a new name at the same address is a renamed
+machine, the same name at a new address (once the old one has gone quiet) a moved one.
+A name set by hand stays until the machine's own name changes.
+
+Some access points stop passing broadcasts to 2.4 GHz devices while everything else keeps
+working. Then neither side can look up the other's hardware address and every connection
+times out. The knob remembers the machine's hardware address once connected and, when a
+connection fails, sends its ARP request straight to it, so it still connects. Discovery,
+"in use elsewhere" and following a moved machine still need the broadcasts.
 
 | What | Command |
 |---|---|

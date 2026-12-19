@@ -310,6 +310,36 @@ pub fn parse_beacon(line: &str) -> Option<Beacon> {
     })
 }
 
+/// The chosen machine as its announcements show it now, if that differs:
+/// - same address, new name: the machine was renamed, so the knob takes the name;
+/// - same name, new address (only once the old one has gone `silent`): it moved.
+///   With two machines of that name there is no telling which is ours, so it stays.
+/// A name set by hand stays until the machine's own name changes.
+pub fn reconcile(cur: &Target, found: &[Beacon], silent: bool) -> Option<Target> {
+    if let Some(b) = found.iter().find(|b| b.ip == cur.ip) {
+        if b.name == cur.announced && b.port == cur.port {
+            return None;
+        }
+        let mut t = cur.clone();
+        if b.name != cur.announced {
+            t.name = b.name.clone();
+            t.announced = b.name.clone();
+        }
+        t.port = b.port;
+        return Some(t);
+    }
+    if !silent {
+        return None;
+    }
+    let known = if cur.announced.is_empty() { &cur.name } else { &cur.announced };
+    let mut same = found.iter().filter(|b| &b.name == known);
+    let b = same.next()?;
+    if same.next().is_some() {
+        return None;
+    }
+    Some(Target { name: cur.name.clone(), ip: b.ip.clone(), port: b.port, announced: b.name.clone(), mac: None })
+}
+
 pub fn crc16(data: &[u8]) -> u16 {
     let mut c = 0u16;
     for &b in data {
@@ -733,9 +763,29 @@ pub fn status_lock(s: &Status, own_motion: bool) -> Option<Lock> {
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Target {
+    /// Shown on the knob. Starts as the name the machine announces; can be changed.
     pub name: String,
     pub ip: String,
     pub port: u16,
+    /// The name the machine itself last announced: its identity across address
+    /// changes. Empty until it has been heard.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub announced: String,
+    /// Hardware address, learnt once connected. Lets the knob introduce
+    /// itself to the machine without broadcasts (see `Arp`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<[u8; 6]>,
+}
+
+/// Address resolution help from the platform. Access points can stop delivering
+/// broadcasts to a station, so neither side can look the other up: the knob
+/// then sends its ARP request straight to the machine's remembered address.
+#[derive(Clone, Copy)]
+pub struct Arp {
+    /// Send an ARP request for `ip` to `mac` itself rather than to everyone
+    pub nudge: fn(Ipv4Addr, [u8; 6]),
+    /// The hardware address the network stack has for `ip`
+    pub lookup: fn(Ipv4Addr) -> Option<[u8; 6]>,
 }
 
 #[derive(Clone, Debug)]
@@ -1019,6 +1069,7 @@ pub struct Client {
     fan_req: [Option<(u8, Instant)>; 2],
     scale_req: [Option<(u8, Instant)>; 2],
     brisk: bool,
+    arp: Option<Arp>,
     fans: Option<[u8; 2]>,
     fans_at: Option<Instant>,
     asked_fans: Option<Instant>,
@@ -1056,6 +1107,11 @@ struct Get {
 }
 
 impl Client {
+    /// Let the platform help with address resolution.
+    pub fn with_arp(mut self, a: Arp) -> Client {
+        self.arp = Some(a);
+        self
+    }
     pub fn new(view: Arc<Mutex<View>>, rx: Receiver<Cmd>) -> Client {
         let now = Instant::now();
         Client {
@@ -1101,6 +1157,7 @@ impl Client {
             extras: None,
             scale_req: [None; 2],
             brisk: false,
+            arp: None,
             fans: None,
             fans_at: None,
             asked_fans: None,
@@ -1135,6 +1192,14 @@ impl Client {
     fn command(&mut self, c: Cmd) {
         match c {
             Cmd::SetTarget(t) => {
+                // Same address: only the name changed. Keep the session and what was learnt.
+                if let (Some(new), Some(cur)) = (&t, &mut self.target) {
+                    if new.ip == cur.ip && new.port == cur.port {
+                        let mac = new.mac.or(cur.mac);
+                        *cur = Target { mac, ..new.clone() };
+                        return;
+                    }
+                }
                 if t != self.target {
                     self.close();
                     self.target = t;
@@ -1305,10 +1370,14 @@ impl Client {
     fn poll_beacon(&mut self, now: Instant) {
         if self.udp.is_none() && now >= self.udp_retry {
             self.udp_retry = now + Duration::from_secs(5);
-            if let Ok(s) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) {
-                let _ = s.set_nonblocking(true);
-                let _ = s.set_broadcast(true);
-                self.udp = Some(s);
+            match UdpSocket::bind(("0.0.0.0", BEACON_PORT)) {
+                Ok(s) => {
+                    let _ = s.set_nonblocking(true);
+                    let _ = s.set_broadcast(true);
+                    log::info!("beacon: listening on {BEACON_PORT}");
+                    self.udp = Some(s);
+                }
+                Err(e) => log::warn!("beacon: bind {BEACON_PORT}: {e}"),
             }
         }
         let Some(u) = &self.udp else { return };
@@ -1316,8 +1385,12 @@ impl Client {
         let mut got = vec![];
         for _ in 0..8 {
             match u.recv_from(&mut buf) {
-                Ok((n, _)) => {
-                    if let Some(b) = parse_beacon(&String::from_utf8_lossy(&buf[..n])) {
+                Ok((n, from)) => {
+                    let line = String::from_utf8_lossy(&buf[..n]);
+                    if let Some(b) = parse_beacon(&line) {
+                        if !self.found.iter().any(|(f, _)| f.ip == b.ip) {
+                            log::info!("beacon: {} from {from}", line.trim());
+                        }
                         got.push(b);
                     }
                 }
@@ -1362,9 +1435,24 @@ impl Client {
                 self.next_poll = now + Duration::from_millis(1000);
                 return;
             }
+            // Not heard from it yet, or it stopped answering: it may not know
+            // our hardware address, and may never hear us ask by broadcast.
+            if let (Some(a), Some(mac), Ok(ip)) = (self.arp, t.mac, t.ip.parse::<Ipv4Addr>()) {
+                if self.fails > 0 || self.status_at.is_none() {
+                    (a.nudge)(ip, mac);
+                }
+            }
             match Session::open(&t, self.proto) {
-                Ok(s) => self.sess = Some(s),
-                Err(_) => {
+                Ok(s) => {
+                    if self.fails > 0 {
+                        log::info!("machine: connected to {}:{} after {} failures", t.ip, t.port, self.fails);
+                    }
+                    self.sess = Some(s)
+                }
+                Err(e) => {
+                    if self.fails < 3 || self.fails % 10 == 0 {
+                        log::warn!("machine: connect {}:{}: {e} ({:?})", t.ip, t.port, e.kind());
+                    }
                     if self.cont_req.take().is_some() {
                         self.cont = Cont::Console;
                     }
@@ -1401,22 +1489,32 @@ impl Client {
                     fresh = true;
                 }
                 Ok(None) => {}
-                Err(_) => err = true,
+                Err(e) => {
+                    log::warn!("machine: read: {e}");
+                    err = true
+                }
             }
             if !err && !done {
                 let due = match s.queried {
                     None => now >= self.next_poll || s.opened == now || !s.heard,
                     Some(q) => now - q > Duration::from_millis(if s.proto == Proto::Unknown { 400 } else { 600 }),
                 };
-                if due && s.query().is_err() {
-                    err = true;
+                if due {
+                    if let Err(e) = s.query() {
+                        log::warn!("machine: write: {e}");
+                        err = true;
+                    }
                 }
                 let quiet = now - self.status_at.filter(|a| *a > s.opened).unwrap_or(s.opened);
                 // During a file read the beacon may stand in for the status.
                 if quiet > Duration::from_millis(1800) && !self.xfer.is_some() {
+                    log::warn!("machine: no status for {} ms (heard {}, proto framed {})", quiet.as_millis(), s.heard, s.proto == Proto::Framed);
                     err = true;
                 }
             }
+        }
+        if fresh {
+            self.learn_mac();
         }
         if fresh && !err {
             err = self.resume_if_asked().is_err() || self.lift_if_clear(now).is_err() || self.operate_if_asked().is_err() || self.set_fans(now).is_err();
@@ -1834,6 +1932,16 @@ impl Client {
         }
     }
 
+    /// Remember the machine's hardware address while it is answering.
+    fn learn_mac(&mut self) {
+        let (Some(a), Some(t)) = (self.arp, &mut self.target) else { return };
+        let Ok(ip) = t.ip.parse::<Ipv4Addr>() else { return };
+        if let Some(m) = (a.lookup)(ip).filter(|m| *m != [0; 6] && Some(*m) != t.mac) {
+            log::info!("machine: {} is at {:02x?}", t.ip, m);
+            t.mac = Some(m);
+        }
+    }
+
     fn failed(&mut self) {
         self.fails += 1;
         let back = if self.want_live { 500 } else { 1200 + 600 * self.fails.min(6) as u64 };
@@ -2058,6 +2166,35 @@ mod tests {
         assert!(b.busy && b.state == "Run" && b.port == 2222);
         assert!(parse_beacon("x,notip,1").is_none());
     }
+
+    #[test]
+    fn follows_the_machine() {
+        let b = |name: &str, ip: &str| parse_beacon(&format!("{name},{ip},2222,0,Idle")).unwrap();
+        let t = |name: &str, ip: &str, announced: &str| Target { name: name.into(), ip: ip.into(), port: 2222, announced: announced.into(), mac: Some([1; 6]) };
+        // First heard: the knob takes the machine's name.
+        let n = reconcile(&t("Makera", "10.1.1.20", ""), &[b("Z1 Pro", "10.1.1.20")], false).unwrap();
+        assert_eq!((n.name.as_str(), n.announced.as_str(), n.mac), ("Z1 Pro", "Z1 Pro", Some([1; 6])));
+        // Nothing new.
+        assert_eq!(reconcile(&t("Z1 Pro", "10.1.1.20", "Z1 Pro"), &[b("Z1 Pro", "10.1.1.20")], false), None);
+        // Renamed by hand: kept while the machine still announces its old name.
+        assert_eq!(reconcile(&t("Shop", "10.1.1.20", "Z1 Pro"), &[b("Z1 Pro", "10.1.1.20")], false), None);
+        // The machine renamed itself, same address: take the new name.
+        let n = reconcile(&t("Shop", "10.1.1.20", "Z1 Pro"), &[b("Carvera", "10.1.1.20")], false).unwrap();
+        assert_eq!((n.name.as_str(), n.announced.as_str()), ("Carvera", "Carvera"));
+        // Moved: same name elsewhere, once the old address is silent. The own name stays.
+        let cur = t("Shop", "10.1.1.20", "Z1 Pro");
+        let other = b("Other", "10.1.1.9");
+        assert_eq!(reconcile(&cur, &[other.clone(), b("Z1 Pro", "10.1.1.27")], false), None);
+        let n = reconcile(&cur, &[other.clone(), b("Z1 Pro", "10.1.1.27")], true).unwrap();
+        assert_eq!((n.name.as_str(), n.ip.as_str(), n.mac), ("Shop", "10.1.1.27", None));
+        // Not heard of, or two of that name: stay.
+        assert_eq!(reconcile(&cur, &[other], true), None);
+        assert_eq!(reconcile(&cur, &[b("Z1 Pro", "10.1.1.27"), b("Z1 Pro", "10.1.1.28")], true), None);
+        // Never heard before (typed in): its name stands in for the announced one.
+        let n = reconcile(&t("Makera", "10.1.1.20", ""), &[b("Makera", "10.1.1.27")], true).unwrap();
+        assert_eq!((n.ip.as_str(), n.announced.as_str()), ("10.1.1.27", "Makera"));
+    }
+
     #[test]
     fn jog_text() {
         // F is a fraction of the axis maximum.

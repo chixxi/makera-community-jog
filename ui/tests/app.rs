@@ -230,7 +230,7 @@ fn a_long_press_on_an_axis_does_not_select_it() {
 fn settings_round_trip_and_survive_garbage() {
     let mut s = Settings::default();
     s.remember("Café \"x\"", "pä\\ss");
-    s.machine = Some(Target { name: "Z1".into(), ip: "10.0.0.2".into(), port: 2222 });
+    s.machine = Some(Target { name: "Z1".into(), ip: "10.0.0.2".into(), port: 2222, ..Default::default() });
     assert_eq!(Settings::from_json(&s.to_json()), s);
     assert_eq!(Settings::from_json("{broken"), Settings::default());
     assert_eq!(Settings::from_json(r#"{"feed_a":60000,"theme":99}"#).feed_a, 1200);

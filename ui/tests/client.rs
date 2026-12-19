@@ -155,7 +155,7 @@ fn start(port: u16) -> (mpsc::Sender<Cmd>, Arc<Mutex<View>>) {
     let v2 = v.clone();
     std::thread::spawn(move || Client::new(v2, rx).run());
     tx.send(Cmd::Network(true)).unwrap();
-    tx.send(Cmd::SetTarget(Some(Target { name: "t".into(), ip: "127.0.0.1".into(), port }))).unwrap();
+    tx.send(Cmd::SetTarget(Some(Target { name: "t".into(), ip: "127.0.0.1".into(), port, ..Default::default() }))).unwrap();
     (tx, v)
 }
 fn wait(ms: u64, f: impl Fn() -> bool) -> bool {

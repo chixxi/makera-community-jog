@@ -1,5 +1,6 @@
 #![cfg_attr(any(feature = "devtools", feature = "bench"), feature(asm_experimental_arch))]
 
+mod arp;
 mod cam;
 mod display;
 mod input;
@@ -146,7 +147,7 @@ fn run() -> Result<()> {
     let mview = Arc::new(Mutex::new(machine::View::default()));
     let (mtx, mrx) = channel();
     let mv = mview.clone();
-    spawn("machine", 10240, 8, 0, move || machine::Client::new(mv, mrx).run())?;
+    spawn("machine", 10240, 8, 0, move || machine::Client::new(mv, mrx).with_arp(arp::ARP).run())?;
     let _ = mtx.send(machine::Cmd::SetTarget(settings.machine.clone()));
 
     // Wi-Fi
@@ -235,8 +236,9 @@ fn run() -> Result<()> {
                 env.machine = v.clone();
             }
         }
-        // A machine that moved to a new DHCP address is followed by name.
+        // A renamed machine is followed by address, a moved one by name.
         follow_machine(&mut app, &env, &mtx, &mut dirty_at, t0);
+        remember_mac(&mut app, &env, &mut dirty_at, t0);
 
         while let Ok(e) = touch_rx.try_recv() {
             // From the glass to the picture
@@ -281,7 +283,7 @@ fn run() -> Result<()> {
         // real client still has no target, so nothing can be sent anywhere.
         #[cfg(feature = "devtools")]
         if let Some(s) = &fake {
-            let t = machine::Target { name: "Z1 Pro".into(), ip: "10.0.0.2".into(), port: 2222 };
+            let t = machine::Target { name: "Z1 Pro".into(), ip: "10.0.0.2".into(), port: 2222, ..Default::default() };
             env.machine = machine::View { link: machine::Link::Online, fw: Some(machine::Fw::Community), status: s.clone(), at: Some(now), live: true, target: Some(t), index: fake_line.then(|| fake_job.clone()), ..Default::default() };
             env.wifi.state = WifiState::Up;
             env.wifi.rssi = -52;
@@ -383,7 +385,7 @@ fn run() -> Result<()> {
             env.fps = stat.0 as f32 * 1e6 / span as f32;
             env.heap = unsafe { heap_caps_get_free_size(MALLOC_CAP_INTERNAL) } as u32;
             log::info!(
-                "fps {:.1}  logic {:.2} ms  raster {:.2} ms  worst {:.2} ms  internal {} KB  psram {} KB  wifi {:?}  link {:?} touch {}",
+                "fps {:.1}  logic {:.2} ms  raster {:.2} ms  worst {:.2} ms  internal {} KB  psram {} KB  wifi {:?}  link {:?} target {:?} heard {} touch {}",
                 env.fps,
                 stat.1 as f32 / stat.0 as f32 / 1000.0,
                 stat.2 as f32 / stat.0 as f32 / 1000.0,
@@ -392,6 +394,8 @@ fn run() -> Result<()> {
                 unsafe { heap_caps_get_free_size(MALLOC_CAP_SPIRAM) } / 1024,
                 env.wifi.state,
                 env.machine.link,
+                env.machine.target.as_ref().map(|t| format!("{} {}:{}", t.name, t.ip, t.port)),
+                env.machine.found.len(),
                 input::touch_present(),
             );
             #[cfg(feature = "bench")]
@@ -436,16 +440,24 @@ fn run() -> Result<()> {
     }
 }
 
+/// Keep the hardware address the client learnt, for connecting without broadcasts.
+fn remember_mac(app: &mut App, env: &Env, dirty: &mut Option<i64>, t: i64) {
+    let (Some(cur), Some(seen)) = (&mut app.settings.machine, &env.machine.target) else { return };
+    if seen.ip == cur.ip && seen.port == cur.port && seen.mac.is_some() && seen.mac != cur.mac {
+        cur.mac = seen.mac;
+        *dirty = Some(t);
+    }
+}
+
 fn follow_machine(app: &mut App, env: &Env, mtx: &std::sync::mpsc::Sender<machine::Cmd>, dirty: &mut Option<i64>, t: i64) {
-    if env.machine.link != machine::Link::Searching {
-        return;
-    }
     let Some(cur) = &app.settings.machine else { return };
-    if cur.name == "Makera" {
-        return; // typed in by hand, the name is not an identity
-    }
-    if let Some(b) = env.machine.found.iter().find(|b| b.name == cur.name && b.ip != cur.ip) {
-        let n = machine::Target { name: b.name.clone(), ip: b.ip.clone(), port: b.port };
+    let silent = env.machine.link == machine::Link::Searching;
+    if let Some(n) = machine::reconcile(cur, &env.machine.found, silent) {
+        if n.ip != cur.ip {
+            log::info!("machine \"{}\" moved from {} to {}", n.announced, cur.ip, n.ip);
+        } else {
+            log::info!("machine at {} is called \"{}\"", n.ip, n.announced);
+        }
         app.settings.machine = Some(n.clone());
         let _ = mtx.send(machine::Cmd::SetTarget(Some(n)));
         *dirty = Some(t);
@@ -579,3 +591,5 @@ fn bench(app: &mut App, env: &mut Env, now: &Instant, t: i64) {
         app.input(Input::Knob(1), env, *now);
     }
 }
+
+

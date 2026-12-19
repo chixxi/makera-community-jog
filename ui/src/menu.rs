@@ -113,6 +113,8 @@ pub struct Menu {
     ssid: String,
     secure: bool,
     naming: bool,
+    /// The keyboard is editing the machine's name
+    renaming: bool,
     ip: [u8; 4],
     ip_sel: usize,
     ip_glow: [Spring; 4],
@@ -198,6 +200,7 @@ impl Menu {
             ssid: String::new(),
             secure: true,
             naming: false,
+            renaming: false,
             ip: [192, 168, 1, 100],
             ip_sel: 0,
             ip_glow: [Spring::new(0.0, 3.0, 0.8); 4],
@@ -288,7 +291,7 @@ impl Menu {
         match sc {
             Screen::Root => 7,
             Screen::Wifi => visible(env).count() + 2 + usize::from(!env.wifi.ssid.is_empty()),
-            Screen::Machine => env.machine.found.len().max(1) + 1 + usize::from(s.machine.is_some()),
+            Screen::Machine => env.machine.found.len().max(1) + 1 + 2 * usize::from(s.machine.is_some()),
             Screen::Time => 2,
             Screen::Zones => tz::ZONES.len(),
             Screen::Display => 6,
@@ -354,6 +357,9 @@ impl Menu {
                 }
                 if i == n.max(1) {
                     return Row::new(I::Knob, "Enter address", s.machine.as_ref().map_or(String::new(), |m| m.ip.clone()), Tail::Chevron);
+                }
+                if i == n.max(1) + 1 {
+                    return Row::new(I::Info, "Name", s.machine.as_ref().map_or(String::new(), |m| m.name.clone()), Tail::Chevron);
                 }
                 Row::new(I::Trash, "Forget machine", s.machine.as_ref().map_or(String::new(), |m| m.name.clone()), Tail::None).tint(BAD)
             }
@@ -449,6 +455,7 @@ impl Menu {
                     c.haptic(Haptic::Click);
                 } else {
                     self.naming = true;
+                    self.renaming = false;
                     self.kb.start("Network name", false);
                     self.push(Screen::WifiKey, c);
                 }
@@ -458,11 +465,18 @@ impl Menu {
                 let n = c.env.machine.found.len();
                 if i < n {
                     let b = &c.env.machine.found[i];
-                    let t = Target { name: b.name.clone(), ip: b.ip.clone(), port: b.port };
+                    let t = Target { name: b.name.clone(), ip: b.ip.clone(), port: b.port, announced: b.name.clone(), mac: None };
                     self.set_machine(Some(t), c);
                     c.haptic(Haptic::Confirm);
                 } else if i == n.max(1) {
                     self.push(Screen::Ip, c);
+                } else if i == n.max(1) + 1 {
+                    if let Some(m) = &c.s.machine {
+                        self.renaming = true;
+                        self.kb.start("Machine name", false);
+                        self.kb.text = m.name.clone();
+                        self.push(Screen::WifiKey, c);
+                    }
                 } else if n > 0 || i > 0 {
                     self.push(Screen::Confirm(Confirm::ForgetMachine), c);
                 }
@@ -581,6 +595,7 @@ impl Menu {
         self.changed(c);
     }
     fn ask_pass(&mut self, c: &mut Ctx) {
+        self.renaming = false;
         self.kb.start(&self.ssid, true);
         self.push(Screen::WifiKey, c);
     }
@@ -591,6 +606,20 @@ impl Menu {
     }
     fn submit_text(&mut self, c: &mut Ctx) {
         let t = self.kb.text.clone();
+        if self.renaming {
+            let name = t.trim();
+            let Some(mut m) = c.s.machine.clone().filter(|_| !name.is_empty()) else {
+                self.kb.reject();
+                c.haptic(Haptic::Reject);
+                return;
+            };
+            // Kept until the machine announces a different name of its own.
+            m.name = name.into();
+            self.renaming = false;
+            self.set_machine(Some(m), c);
+            self.pop(c);
+            return;
+        }
         if self.naming {
             if t.trim().is_empty() {
                 c.haptic(Haptic::Reject);
@@ -733,7 +762,10 @@ impl Menu {
         if s == Screen::WifiKey {
             match self.kb.up(x, y) {
                 crate::keyboard::Event::Submit => self.submit_text(c),
-                crate::keyboard::Event::Cancel => self.pop(c),
+                crate::keyboard::Event::Cancel => {
+                    self.renaming = false;
+                    self.pop(c)
+                }
                 crate::keyboard::Event::Key => c.haptic(Haptic::Click),
                 crate::keyboard::Event::None => {}
             }
@@ -767,8 +799,10 @@ impl Menu {
                 self.pop_to(Screen::Wifi, c);
             } else if s == Screen::Ip {
                 let ip = std::net::Ipv4Addr::from(self.ip);
-                let name = c.env.machine.found.iter().find(|b| b.ip == ip.to_string()).map_or("Makera".into(), |b| b.name.clone());
-                self.set_machine(Some(Target { name, ip: ip.to_string(), port: DEFAULT_PORT }), c);
+                // Named by its announcement if it is heard; otherwise once it is.
+                let announced = c.env.machine.found.iter().find(|b| b.ip == ip.to_string()).map_or(String::new(), |b| b.name.clone());
+                let name = if announced.is_empty() { "Makera".into() } else { announced.clone() };
+                self.set_machine(Some(Target { name, ip: ip.to_string(), port: DEFAULT_PORT, announced, mac: None }), c);
                 c.haptic(Haptic::Confirm);
                 self.pop(c);
             } else {

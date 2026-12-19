@@ -98,7 +98,7 @@ impl Sim {
     fn online(&mut self, st: &str) {
         self.app.settings.nets = vec![Net { ssid: "Workshop".into(), pass: "x".into() }];
         self.env.wifi = WifiView { state: WifiState::Up, ssid: "Workshop".into(), ip: "192.168.1.42".into(), rssi: -54, ..Default::default() };
-        let t = Target { name: "Z1 Pro".into(), ip: "192.168.1.60".into(), port: 2222 };
+        let t = Target { name: "Z1 Pro".into(), ip: "192.168.1.60".into(), port: 2222, ..Default::default() };
         self.app.settings.machine = Some(t.clone());
         self.env.machine = View { link: Link::Online, status: parse_status(st).unwrap(), at: Some(Instant::now()), live: true, target: Some(t), fw: Some(Fw::Community), ..Default::default() };
     }
@@ -126,6 +126,31 @@ fn job() -> Arc<Index> {
     }
     i.feed(g.as_bytes());
     Arc::new(i.finish())
+}
+
+/// Machine settings: the Name row and its keyboard.
+fn shots_name() {
+    let mut s = Sim::new();
+    s.online(IDLE);
+    s.run(6.0);
+    s.app.open_settings();
+    s.run(1.0);
+    s.env.machine.found = vec![Beacon { name: "Z1 Pro".into(), ip: "192.168.1.60".into(), port: 2222, busy: false, state: "Idle".into() }];
+    s.knob(1);
+    s.run(0.5);
+    s.tap(180.0, 178.0);
+    s.run(1.0);
+    s.knob(2);
+    s.run(0.8);
+    s.shot("machine_name");
+    s.tap(180.0, 178.0);
+    s.run(1.0);
+    s.shot("machine_name_kb");
+    s.app.menu.kb.text = "Shop Z1".into();
+    s.tap(254.0, 277.0);
+    s.run(1.0);
+    s.shot("machine_renamed");
+    println!("screen {:?} name {:?}", s.app.menu.screen(), s.app.settings.machine.as_ref().map(|m| &m.name));
 }
 
 fn shots2() {
@@ -974,6 +999,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("shots") => shots(),
         Some("shots2") => shots2(),
+        Some("name") => shots_name(),
         Some("pages") => {
             // Cost of each screen, and of each kind of command on it.
             for (name, page) in [("status", STATUS), ("jog", JOG), ("tools", TOOLS), ("fans", FANS), ("fans+", FANS), ("actions", ACTIONS), ("actions+", ACTIONS), ("pick", ACTIONS)] {

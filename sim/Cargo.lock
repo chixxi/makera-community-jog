@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "knob-sim"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "knob-ui",
  "minifb",
@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "knob-ui"
-version = "0.1.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "fontdue",
  "log",
